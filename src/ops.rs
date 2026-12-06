@@ -1,0 +1,500 @@
+//! The list operations: split, merge, resep, dedupe, shuffle, stats, preview.
+//!
+//! Everything is line oriented and byte safe. Split, merge, resep and dedupe
+//! stream line by line; shuffle needs the whole list in memory to reorder it.
+
+use crate::util::{self, LineReader, Res, Rng};
+use std::collections::HashSet;
+use std::fs;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug)]
+pub enum SplitMode {
+    /// Aim for this many (balanced) files.
+    Parts(usize),
+    /// Exactly this many lines per file.
+    Lines(usize),
+}
+
+#[derive(Clone, Debug)]
+pub enum DedupeMode {
+    /// The whole line is the key.
+    Line,
+    /// Only the field before the first separator is the key.
+    Key(Vec<u8>),
+}
+
+pub struct SplitOutcome {
+    pub input: PathBuf,
+    pub total_lines: u64,
+    pub per_part: u64,
+    pub parts: Vec<PathBuf>,
+    pub out_dir: PathBuf,
+}
+
+pub struct MergeOutcome {
+    pub inputs: Vec<PathBuf>,
+    pub lines_in: u64,
+    pub written: u64,
+    pub removed: u64,
+    pub out: PathBuf,
+}
+
+pub struct ResepOutcome {
+    pub input: PathBuf,
+    pub out: PathBuf,
+    pub lines: u64,
+    pub changed: u64,
+    pub untouched: u64,
+    pub from: String,
+    pub to: String,
+}
+
+pub struct DedupeOutcome {
+    pub input: PathBuf,
+    pub out: PathBuf,
+    pub lines: u64,
+    pub kept: u64,
+    pub removed: u64,
+}
+
+pub struct ShuffleOutcome {
+    pub input: PathBuf,
+    pub out: PathBuf,
+    pub lines: u64,
+    pub seed: u64,
+    pub seed_was_given: bool,
+}
+
+pub struct Stats {
+    pub path: PathBuf,
+    pub bytes: u64,
+    pub lines: u64,
+    pub empty: u64,
+    pub unique: u64,
+    pub duplicate_lines: u64,
+    pub unique_keys: u64,
+    pub duplicate_keys: u64,
+    pub with_sep: u64,
+    pub without_sep: u64,
+    pub min_len: usize,
+    pub max_len: usize,
+    pub total_len: u64,
+    pub separator: String,
+}
+
+fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    if hay.len() < needle.len() {
+        return None;
+    }
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Replace the first (or every) occurrence of `needle` with `to`.
+fn replace_sub(hay: &[u8], needle: &[u8], to: &[u8], all: bool) -> (Vec<u8>, u64) {
+    let mut out = Vec::with_capacity(hay.len());
+    let mut i = 0usize;
+    let mut count = 0u64;
+    while i < hay.len() {
+        if (all || count == 0) && hay[i..].starts_with(needle) {
+            out.extend_from_slice(to);
+            i += needle.len();
+            count += 1;
+        } else {
+            out.push(hay[i]);
+            i += 1;
+        }
+    }
+    (out, count)
+}
+
+fn dedupe_key(line: &[u8], mode: &DedupeMode) -> Vec<u8> {
+    match mode {
+        DedupeMode::Line => line.to_vec(),
+        DedupeMode::Key(sep) => {
+            if sep.is_empty() {
+                return line.to_vec();
+            }
+            match find_sub(line, sep) {
+                Some(i) => line[..i].to_vec(),
+                None => line.to_vec(),
+            }
+        }
+    }
+}
+
+pub fn split(input: &Path, mode: &SplitMode, out_dir: Option<&Path>) -> Res<SplitOutcome> {
+    let total = util::count_lines(input)?;
+    let per = match *mode {
+        SplitMode::Parts(0) => return Err("parts must be greater than zero".to_string()),
+        SplitMode::Lines(0) => return Err("lines per part must be greater than zero".to_string()),
+        SplitMode::Parts(n) => {
+            let n = n as u64;
+            if total == 0 {
+                0
+            } else {
+                total.div_ceil(n)
+            }
+        }
+        SplitMode::Lines(k) => k as u64,
+    };
+    let actual_parts = if total == 0 {
+        0
+    } else {
+        total.div_ceil(per) as usize
+    };
+
+    let dir = match out_dir {
+        Some(dir) => {
+            fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+            dir.to_path_buf()
+        }
+        None => {
+            let wanted =
+                util::out_parent(input).join(format!("{}_parts", util::file_stem_str(input)));
+            util::unique_dir(&wanted)
+        }
+    };
+
+    let stem = util::file_stem_str(input);
+    let ext = util::ext_str(input);
+    let width = actual_parts.to_string().len().max(2);
+
+    let eol = util::detect_eol(input)?;
+    let mut reader = LineReader::open(input)?;
+    let mut parts: Vec<PathBuf> = Vec::new();
+    let mut writer: Option<BufWriter<fs::File>> = None;
+    let mut in_part = 0u64;
+    let mut idx = 1usize;
+
+    while let Some(line) = reader.next_line()? {
+        if writer.is_none() {
+            let name = util::with_ext(
+                &format!("{stem}.part-{idx:0width$}of-{actual_parts:0width$}"),
+                ext.as_deref(),
+            );
+            let path = dir.join(name);
+            writer = Some(util::writer_at(&path)?);
+            parts.push(path);
+            in_part = 0;
+        }
+        let w = writer
+            .as_mut()
+            .ok_or_else(|| "internal error: no open part".to_string())?;
+        util::write_line(w, &line, eol)?;
+        in_part += 1;
+        if in_part >= per {
+            if let Some(mut w) = writer.take() {
+                w.flush().map_err(|e| format!("flush failed: {e}"))?;
+            }
+            idx += 1;
+        }
+    }
+    if let Some(mut w) = writer.take() {
+        w.flush().map_err(|e| format!("flush failed: {e}"))?;
+    }
+
+    Ok(SplitOutcome {
+        input: input.to_path_buf(),
+        total_lines: total,
+        per_part: per,
+        parts,
+        out_dir: dir,
+    })
+}
+
+pub fn merge(
+    inputs: &[PathBuf],
+    out: Option<&Path>,
+    dedupe: bool,
+    ignore_case: bool,
+    mode: &DedupeMode,
+) -> Res<MergeOutcome> {
+    if inputs.is_empty() {
+        return Err("no input files".to_string());
+    }
+    let out_path = match out {
+        Some(path) => path.to_path_buf(),
+        None => {
+            let wanted = util::out_parent(&inputs[0]).join("merged.txt");
+            util::unique_path(&wanted)
+        }
+    };
+
+    let eol = util::detect_eol(&inputs[0])?;
+    let mut writer = util::writer_at(&out_path)?;
+    let mut seen: HashSet<Vec<u8>> = HashSet::new();
+    let mut lines_in = 0u64;
+    let mut written = 0u64;
+
+    for path in inputs {
+        let mut reader = LineReader::open(path)?;
+        while let Some(line) = reader.next_line()? {
+            lines_in += 1;
+            if dedupe {
+                let mut key = dedupe_key(&line, mode);
+                if ignore_case {
+                    key.make_ascii_lowercase();
+                }
+                if !seen.insert(key) {
+                    continue;
+                }
+            }
+            util::write_line(&mut writer, &line, eol)?;
+            written += 1;
+        }
+    }
+    writer.flush().map_err(|e| format!("flush failed: {e}"))?;
+
+    Ok(MergeOutcome {
+        inputs: inputs.to_vec(),
+        lines_in,
+        written,
+        removed: lines_in - written,
+        out: out_path,
+    })
+}
+
+pub fn resep(
+    input: &Path,
+    from: &str,
+    to: &str,
+    all: bool,
+    out: Option<&Path>,
+) -> Res<ResepOutcome> {
+    if from.is_empty() {
+        return Err("the current separator cannot be empty".to_string());
+    }
+    if from == to {
+        return Err("the current and new separators are identical".to_string());
+    }
+    for (label, sep) in [("current", from), ("new", to)] {
+        if sep.contains('\n') || sep.contains('\r') {
+            return Err(format!("the {label} separator cannot contain a newline"));
+        }
+    }
+
+    let out_path = match out {
+        Some(path) => path.to_path_buf(),
+        None => util::unique_path(&util::default_out(input, "resep")),
+    };
+
+    let from_b = from.as_bytes();
+    let to_b = to.as_bytes();
+    let eol = util::detect_eol(input)?;
+    let mut reader = LineReader::open(input)?;
+    let mut writer = util::writer_at(&out_path)?;
+    let mut lines = 0u64;
+    let mut changed = 0u64;
+    let mut untouched = 0u64;
+
+    while let Some(line) = reader.next_line()? {
+        lines += 1;
+        let (rewritten, hits) = replace_sub(&line, from_b, to_b, all);
+        if hits > 0 {
+            changed += 1;
+        } else {
+            untouched += 1;
+        }
+        util::write_line(&mut writer, &rewritten, eol)?;
+    }
+    writer.flush().map_err(|e| format!("flush failed: {e}"))?;
+
+    Ok(ResepOutcome {
+        input: input.to_path_buf(),
+        out: out_path,
+        lines,
+        changed,
+        untouched,
+        from: from.to_string(),
+        to: to.to_string(),
+    })
+}
+
+pub fn dedupe(
+    input: &Path,
+    out: Option<&Path>,
+    mode: &DedupeMode,
+    ignore_case: bool,
+) -> Res<DedupeOutcome> {
+    let out_path = match out {
+        Some(path) => path.to_path_buf(),
+        None => util::unique_path(&util::default_out(input, "deduped")),
+    };
+
+    let eol = util::detect_eol(input)?;
+    let mut reader = LineReader::open(input)?;
+    let mut writer = util::writer_at(&out_path)?;
+    let mut seen: HashSet<Vec<u8>> = HashSet::new();
+    let mut lines = 0u64;
+    let mut kept = 0u64;
+
+    while let Some(line) = reader.next_line()? {
+        lines += 1;
+        let mut key = dedupe_key(&line, mode);
+        if ignore_case {
+            key.make_ascii_lowercase();
+        }
+        if seen.insert(key) {
+            util::write_line(&mut writer, &line, eol)?;
+            kept += 1;
+        }
+    }
+    writer.flush().map_err(|e| format!("flush failed: {e}"))?;
+
+    Ok(DedupeOutcome {
+        input: input.to_path_buf(),
+        out: out_path,
+        lines,
+        kept,
+        removed: lines - kept,
+    })
+}
+
+pub fn shuffle(input: &Path, out: Option<&Path>, seed: Option<u64>) -> Res<ShuffleOutcome> {
+    let out_path = match out {
+        Some(path) => path.to_path_buf(),
+        None => util::unique_path(&util::default_out(input, "shuffled")),
+    };
+
+    let mut reader = LineReader::open(input)?;
+    let mut lines: Vec<Vec<u8>> = Vec::new();
+    while let Some(line) = reader.next_line()? {
+        lines.push(line);
+    }
+
+    let eol = util::detect_eol(input)?;
+    let seed_was_given = seed.is_some();
+    let seed_used = seed.unwrap_or_else(Rng::entropy_seed);
+    let mut rng = Rng::new(seed_used);
+    for i in (1..lines.len()).rev() {
+        let j = rng.below(i + 1);
+        lines.swap(i, j);
+    }
+
+    let mut writer = util::writer_at(&out_path)?;
+    for line in &lines {
+        util::write_line(&mut writer, line, eol)?;
+    }
+    writer.flush().map_err(|e| format!("flush failed: {e}"))?;
+
+    Ok(ShuffleOutcome {
+        input: input.to_path_buf(),
+        out: out_path,
+        lines: lines.len() as u64,
+        seed: seed_used,
+        seed_was_given,
+    })
+}
+
+pub fn stats(input: &Path, separator: Option<&str>) -> Res<Stats> {
+    let sep = match separator {
+        Some(s) => s.to_string(),
+        None => guess_separator(input).unwrap_or_else(|| ":".to_string()),
+    };
+    if sep.is_empty() {
+        return Err("the separator cannot be empty".to_string());
+    }
+    let sep_b = sep.as_bytes();
+    let bytes = fs::metadata(input)
+        .map_err(|e| util::err_io("cannot inspect", input, e))?
+        .len();
+
+    let mut reader = LineReader::open(input)?;
+    let mut lines = 0u64;
+    let mut empty = 0u64;
+    let mut with_sep = 0u64;
+    let mut total_len = 0u64;
+    let mut min_len = usize::MAX;
+    let mut max_len = 0usize;
+    let mut unique_lines: HashSet<Vec<u8>> = HashSet::new();
+    let mut unique_keys: HashSet<Vec<u8>> = HashSet::new();
+    let key_mode = DedupeMode::Key(sep_b.to_vec());
+
+    while let Some(line) = reader.next_line()? {
+        lines += 1;
+        let len = line.len();
+        if len == 0 {
+            empty += 1;
+        }
+        total_len += len as u64;
+        min_len = min_len.min(len);
+        max_len = max_len.max(len);
+        if find_sub(&line, sep_b).is_some() {
+            with_sep += 1;
+        }
+        unique_keys.insert(dedupe_key(&line, &key_mode));
+        unique_lines.insert(line);
+    }
+
+    let unique = unique_lines.len() as u64;
+    let unique_keys = unique_keys.len() as u64;
+    Ok(Stats {
+        path: input.to_path_buf(),
+        bytes,
+        lines,
+        empty,
+        unique,
+        duplicate_lines: lines - unique,
+        unique_keys,
+        duplicate_keys: lines - unique_keys,
+        with_sep,
+        without_sep: lines - with_sep,
+        min_len: if lines == 0 { 0 } else { min_len },
+        max_len,
+        total_len,
+        separator: sep,
+    })
+}
+
+/// Best-effort separator sniffing over the first 2048 non-empty lines.
+pub fn guess_separator(input: &Path) -> Option<String> {
+    let mut reader = LineReader::open(input).ok()?;
+    let mut sample: Vec<Vec<u8>> = Vec::new();
+    while sample.len() < 2048 {
+        match reader.next_line() {
+            Ok(Some(line)) => {
+                if !line.is_empty() {
+                    sample.push(line);
+                }
+            }
+            _ => break,
+        }
+    }
+    if sample.is_empty() {
+        return None;
+    }
+
+    let candidates = [":", "|", ";", ",", "\t", " "];
+    let mut best: Option<(usize, &str)> = None;
+    for candidate in candidates {
+        let needle = candidate.as_bytes();
+        let hits = sample
+            .iter()
+            .filter(|line| find_sub(line, needle).is_some())
+            .count();
+        if hits * 2 < sample.len() {
+            continue;
+        }
+        if best.map(|(score, _)| hits > score).unwrap_or(true) {
+            best = Some((hits, candidate));
+        }
+    }
+    best.map(|(_, sep)| sep.to_string())
+}
+
+pub fn preview(input: &Path, n: usize) -> Res<Vec<String>> {
+    let mut reader = LineReader::open(input)?;
+    let mut out = Vec::new();
+    while out.len() < n {
+        match reader.next_line()? {
+            Some(line) => out.push(String::from_utf8_lossy(&line).into_owned()),
+            None => break,
+        }
+    }
+    Ok(out)
+}

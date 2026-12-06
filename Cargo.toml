@@ -1,0 +1,20 @@
+[package]
+name = "konjyn"
+version = "0.1.0"
+edition = "2021"
+description = "KONJYN - a terminal toolkit for line-based combo lists"
+license = "MIT"
+
+[lib]
+name = "konjyn"
+path = "src/lib.rs"
+
+[[bin]]
+name = "konjyn"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

@@ -1,0 +1,121 @@
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_konjyn")
+}
+
+fn scratch(tag: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path =
+        std::env::temp_dir().join(format!("konjyn-cli-{tag}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&path).unwrap();
+    path
+}
+
+#[test]
+fn help_and_version_run() {
+    let help = Command::new(bin()).arg("--help").output().unwrap();
+    assert!(help.status.success());
+    let text = String::from_utf8_lossy(&help.stdout);
+    assert!(text.contains("USAGE"));
+    assert!(text.contains("made by njyn"));
+
+    let version = Command::new(bin()).arg("--version").output().unwrap();
+    assert!(version.status.success());
+    assert!(String::from_utf8_lossy(&version.stdout).contains("konjyn 0.1.0"));
+}
+
+#[test]
+fn unknown_command_fails_cleanly() {
+    let output = Command::new(bin()).arg("nonsense").output().unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown command"));
+}
+
+#[test]
+fn cli_split_and_resep_roundtrip() {
+    let dir = scratch("roundtrip");
+    let input = dir.join("list.txt");
+    fs::write(&input, "a:b\nc:d\ne:f\ng:h\n").unwrap();
+
+    let out_dir = dir.join("parts");
+    let split = Command::new(bin())
+        .args([
+            "split",
+            input.to_str().unwrap(),
+            "--parts",
+            "2",
+            "-o",
+            out_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        split.status.success(),
+        "{}",
+        String::from_utf8_lossy(&split.stderr)
+    );
+    assert_eq!(fs::read_dir(&out_dir).unwrap().count(), 2);
+
+    let resep_out = dir.join("rewritten.txt");
+    let resep = Command::new(bin())
+        .args([
+            "resep",
+            input.to_str().unwrap(),
+            "--from",
+            ":",
+            "--to=",
+            "-o",
+            resep_out.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        resep.status.success(),
+        "{}",
+        String::from_utf8_lossy(&resep.stderr)
+    );
+    assert_eq!(fs::read_to_string(&resep_out).unwrap(), "ab\ncd\nef\ngh\n");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn menu_runs_with_piped_answers() {
+    // 6 = stats, answer the prompts, then 0 = quit.
+    let dir = scratch("menu");
+    let input = dir.join("list.txt");
+    fs::write(&input, "a:1\na:2\nb:3\n").unwrap();
+
+    let output = Command::new(bin())
+        .arg("menu")
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            use std::io::Write;
+            let stdin = child.stdin.as_mut().unwrap();
+            writeln!(stdin, "6")?;
+            writeln!(stdin, "{}", input.display())?;
+            writeln!(stdin, "n")?;
+            writeln!(stdin)?;
+            writeln!(stdin, "0")?;
+            child.wait_with_output()
+        })
+        .unwrap();
+
+    assert!(output.status.success());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("operations"));
+    assert!(text.contains("stats"));
+    assert!(text.contains("duplicates"));
+    let _ = fs::remove_dir_all(&dir);
+}
