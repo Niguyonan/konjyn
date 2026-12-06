@@ -4,6 +4,7 @@
 //! same commands fit delimited dumps, wordlists, CSVs and any other list-shaped
 //! text. The crate is std-only: no external dependencies.
 
+pub mod config;
 pub mod menu;
 pub mod ops;
 pub mod ui;

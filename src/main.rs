@@ -1,3 +1,4 @@
+use konjyn::config;
 use konjyn::ops::{self, ConvertMode, DedupeMode, SplitMode};
 use konjyn::ui;
 use konjyn::util::{self, Res};
@@ -37,6 +38,7 @@ fn run(args: &[String]) -> Res<()> {
         Some("shuffle") => cmd_shuffle(&args[1..]),
         Some("stats") => cmd_stats(&args[1..]),
         Some("preview") => cmd_preview(&args[1..]),
+        Some("domains") => cmd_domains(&args[1..]),
         Some(other) => Err(format!("unknown command `{other}` (try `konjyn --help`)")),
     }
 }
@@ -231,11 +233,16 @@ fn cmd_convert(args: &[String], mode: ConvertMode) -> Res<()> {
         None => ops::guess_separator(&input).unwrap_or_else(|| ":".to_string()),
     };
     let domain = match mode {
-        ConvertMode::Email => Some(
-            parsed
+        ConvertMode::Email => {
+            let raw = parsed
                 .value(&["domain"])
-                .ok_or_else(|| "converting to email needs --domain".to_string())?,
-        ),
+                .ok_or_else(|| "converting to email needs --domain".to_string())?;
+            let cfg = config::load();
+            for warning in &cfg.warnings {
+                ui::warn(warning);
+            }
+            Some(config::resolve(raw, &cfg.domains)?)
+        }
         ConvertMode::Username => {
             if parsed.value(&["domain"]).is_some() {
                 return Err("--domain only applies to `konjyn email`".to_string());
@@ -244,7 +251,7 @@ fn cmd_convert(args: &[String], mode: ConvertMode) -> Res<()> {
         }
     };
     let out = parsed.value(&["o", "out"]).map(PathBuf::from);
-    let outcome = ops::convert(&input, mode, &separator, domain, out.as_deref())?;
+    let outcome = ops::convert(&input, mode, &separator, domain.as_deref(), out.as_deref())?;
     ui::show_convert(&outcome);
     Ok(())
 }
@@ -283,6 +290,36 @@ fn cmd_stats(args: &[String]) -> Res<()> {
     let stats = ops::stats(&input, separator.as_deref())?;
     ui::show_stats(&stats);
     Ok(())
+}
+
+fn cmd_domains(args: &[String]) -> Res<()> {
+    let parsed = parse(args, &[], &["h", "help"])?;
+    if parsed.flag(&["h", "help"]) {
+        ui::help();
+        return Ok(());
+    }
+    match parsed.positional.first().map(|arg| arg.as_str()) {
+        None => {
+            let cfg = config::load();
+            ui::show_domains(&cfg);
+            Ok(())
+        }
+        Some("add") => {
+            let raw = parsed.positional.get(1).ok_or_else(|| {
+                "missing domain (usage: konjyn domains add example.com)".to_string()
+            })?;
+            let (domain, path, known) = config::add(raw)?;
+            if known {
+                ui::info(&format!("{domain} is already available"));
+            } else {
+                ui::success(&format!("added {domain} to {}", path.display()));
+            }
+            Ok(())
+        }
+        Some(other) => Err(format!(
+            "unknown domains subcommand `{other}` (try `konjyn domains`)"
+        )),
+    }
 }
 
 fn cmd_preview(args: &[String]) -> Res<()> {

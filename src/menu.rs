@@ -1,5 +1,6 @@
 //! The interactive menu — the friendly face of the toolkit.
 
+use crate::config;
 use crate::ops::{self, ConvertMode, DedupeMode, SplitMode};
 use crate::ui;
 use crate::util::{self, Res};
@@ -203,14 +204,11 @@ fn action_convert(state: &mut State) -> Res<()> {
     let domain = if to_username {
         None
     } else {
-        let domain = loop {
-            let raw = ui::ask("domain to append (e.g. example.com)", None)?;
-            match ops::normalize_domain(&raw) {
-                Ok(domain) => break domain,
-                Err(err) => ui::error(&err),
-            }
-        };
-        Some(domain)
+        let cfg = config::load();
+        for warning in &cfg.warnings {
+            ui::warn(warning);
+        }
+        Some(ask_domain(&cfg)?)
     };
     let mode = if to_username {
         ConvertMode::Username
@@ -224,6 +222,60 @@ fn action_convert(state: &mut State) -> Res<()> {
         Err(err) => ui::error(&err),
     }
     Ok(())
+}
+
+fn ask_domain(cfg: &config::DomainConfig) -> Res<String> {
+    println!();
+    println!("  {}", ui::dim("email domains:"));
+    let rows = cfg.domains.len().div_ceil(2);
+    for row in 0..rows {
+        let left = row;
+        let right = row + rows;
+        let mut line = format!(
+            "    {}  {:<26}",
+            ui::cyan(&format!("{:>2}", left + 1)),
+            cfg.domains[left]
+        );
+        if right < cfg.domains.len() {
+            line.push_str(&format!(
+                "{}  {}",
+                ui::cyan(&format!("{:>2}", right + 1)),
+                cfg.domains[right]
+            ));
+        }
+        println!("{line}");
+    }
+    println!("    {}  custom domain", ui::cyan(" c"));
+    if let Some(path) = &cfg.path {
+        println!("  {}", ui::dim(&format!("config {}", path.display())));
+    }
+
+    loop {
+        let raw = ui::ask("domain", Some("1"))?;
+        if raw.eq_ignore_ascii_case("c") || raw.eq_ignore_ascii_case("custom") {
+            loop {
+                let custom = ui::ask("custom domain (e.g. example.com)", None)?;
+                match ops::normalize_domain(&custom) {
+                    Ok(domain) => return Ok(domain),
+                    Err(err) => ui::error(&err),
+                }
+            }
+        }
+        if let Ok(index) = raw.parse::<usize>() {
+            if (1..=cfg.domains.len()).contains(&index) {
+                return Ok(cfg.domains[index - 1].clone());
+            }
+            ui::error(&format!(
+                "pick a number between 1 and {}",
+                cfg.domains.len()
+            ));
+            continue;
+        }
+        match config::resolve(&raw, &cfg.domains) {
+            Ok(domain) => return Ok(domain),
+            Err(err) => ui::error(&err),
+        }
+    }
 }
 
 fn action_shuffle(state: &mut State) -> Res<()> {

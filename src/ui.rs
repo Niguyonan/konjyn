@@ -1,5 +1,6 @@
 //! Terminal painting: the KONJYN wordmark, menu chrome, prompts and reports.
 
+use crate::config;
 use crate::ops;
 use crate::util::{self, Res};
 use std::env;
@@ -319,6 +320,33 @@ pub fn show_convert(outcome: &ops::ConvertOutcome) {
     report("convert", &rows);
 }
 
+pub fn show_domains(cfg: &config::DomainConfig) {
+    println!();
+    println!(
+        "  {} {}",
+        bold("email domains"),
+        dim(&format!("({} presets + config)", cfg.domains.len()))
+    );
+    for (index, domain) in cfg.domains.iter().enumerate() {
+        println!("  {}  {}", dim(&format!("{:>2}", index + 1)), domain);
+    }
+    println!();
+    match &cfg.path {
+        Some(path) => println!("  {} {}", dim("config"), path.display()),
+        None => println!("  {} not available", dim("config")),
+    }
+    if !cfg.used_file {
+        println!(
+            "  {}",
+            dim("add your own with: konjyn domains add example.com")
+        );
+    }
+    for warning in &cfg.warnings {
+        warn(warning);
+    }
+    println!();
+}
+
 pub fn show_shuffle(outcome: &ops::ShuffleOutcome) {
     let seed = if outcome.seed_was_given {
         util::fmt_num(outcome.seed)
@@ -527,11 +555,15 @@ pub fn help() {
     println!("    konjyn shuffle <file> [--seed N] [-o FILE]");
     println!("    konjyn stats <file> [--sep C]");
     println!("    konjyn preview <file> [-n N]");
+    println!("    konjyn domains                      list email domain presets");
+    println!("    konjyn domains add <domain>         save a custom domain");
     println!();
     println!("  {}", bold("NOTES"));
     println!("    · separators accept \\t (tab) and \\s (space); `--to \"\"` removes one");
     println!("    · outputs land in combo_out/ next to the input and never overwrite");
     println!("    · convert rewrites the first field only; other lines pass through");
+    println!("    · `--domain gmail` expands a preset; `konjyn domains` lists them");
+    println!("    · extra domains: konjyn domains add site.com, or edit the config");
     println!("    · menu keys also work: s m r d c h i p q");
     println!();
     println!();

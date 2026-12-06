@@ -158,11 +158,103 @@ fn cli_converts_users_and_emails() {
         "alice@example.com:pw\nbob@mail.test:pw2\n"
     );
 
+    let gmail = dir.join("gmail.txt");
+    let result = Command::new(bin())
+        .args([
+            "email",
+            input.to_str().unwrap(),
+            "--domain",
+            "gmail",
+            "-o",
+            gmail.to_str().unwrap(),
+        ])
+        .env("KONJYN_CONFIG", dir.join("no-config.txt"))
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert_eq!(
+        fs::read_to_string(&gmail).unwrap(),
+        "alice@example.com:pw\nbob@gmail.com:pw2\n"
+    );
+
     let missing_domain = Command::new(bin())
         .args(["email", input.to_str().unwrap()])
         .output()
         .unwrap();
     assert!(!missing_domain.status.success());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_domains_lists_and_adds_custom_entries() {
+    let dir = scratch("domains");
+    let cfg = dir.join("domains.txt");
+    fs::write(&cfg, "# mine\nexample.test\n").unwrap();
+
+    let listed = Command::new(bin())
+        .arg("domains")
+        .env("KONJYN_CONFIG", &cfg)
+        .output()
+        .unwrap();
+    assert!(listed.status.success());
+    let text = String::from_utf8_lossy(&listed.stdout);
+    assert!(text.contains("gmail.com"));
+    assert!(text.contains("example.test"));
+    assert!(text.contains(cfg.to_str().unwrap()));
+
+    let added = Command::new(bin())
+        .args(["domains", "add", "corp.example"])
+        .env("KONJYN_CONFIG", &cfg)
+        .output()
+        .unwrap();
+    assert!(added.status.success());
+    let body = fs::read_to_string(&cfg).unwrap();
+    assert!(body.contains("corp.example"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn menu_convert_uses_domain_picker() {
+    let dir = scratch("menu-convert");
+    let input = dir.join("list.txt");
+    fs::write(&input, "alice:pw\n").unwrap();
+    let cfg = dir.join("domains.txt");
+    fs::write(&cfg, "# defaults only\n").unwrap();
+
+    let output = Command::new(bin())
+        .arg("menu")
+        .env("KONJYN_CONFIG", &cfg)
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            use std::io::Write;
+            let stdin = child.stdin.as_mut().unwrap();
+            writeln!(stdin, "5")?;
+            writeln!(stdin, "{}", input.display())?;
+            writeln!(stdin, "n")?;
+            writeln!(stdin)?;
+            writeln!(stdin, "1")?;
+            writeln!(stdin)?;
+            writeln!(stdin)?;
+            writeln!(stdin, "0")?;
+            child.wait_with_output()
+        })
+        .unwrap();
+
+    assert!(output.status.success());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("email domains"));
+    assert!(text.contains("gmail.com"));
+    let produced = dir.join("combo_out").join("list.email.txt");
+    assert_eq!(
+        fs::read_to_string(produced).unwrap(),
+        "alice@gmail.com:pw\n"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
