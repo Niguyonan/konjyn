@@ -298,3 +298,94 @@ fn crlf_line_endings_are_preserved() {
     fs::write(&lf, "a:1\nb:2\n").unwrap();
     assert_eq!(util::detect_eol(&lf).unwrap(), util::Eol::Lf);
 }
+
+#[test]
+fn convert_email_fields_to_usernames() {
+    let temp = Temp::new("convert-user");
+    let input = temp.write(
+        "list.txt",
+        &[
+            "Alice@Example.com:pw1",
+            "bob:secret",
+            "no-sep",
+            "",
+            "dave@x.org:pw2",
+        ],
+    );
+    let out = temp.join("users.txt");
+    let outcome = ops::convert(&input, ops::ConvertMode::Username, ":", None, Some(&out)).unwrap();
+    assert_eq!(outcome.lines, 5);
+    assert_eq!(outcome.changed, 2);
+    assert_eq!(outcome.unchanged, 1);
+    assert_eq!(outcome.skipped, 2);
+    assert_eq!(outcome.domain, None);
+    assert_eq!(
+        read_lines(&out),
+        vec!["Alice:pw1", "bob:secret", "no-sep", "", "dave:pw2"]
+    );
+}
+
+#[test]
+fn convert_usernames_to_emails_with_domain() {
+    let temp = Temp::new("convert-email");
+    let input = temp.write(
+        "list.txt",
+        &["alice:pw", "bob@x.com:pw2", "carol:pa:ss", "no-sep", ""],
+    );
+    let out = temp.join("mails.txt");
+    let outcome = ops::convert(
+        &input,
+        ops::ConvertMode::Email,
+        ":",
+        Some("@mail.test"),
+        Some(&out),
+    )
+    .unwrap();
+    assert_eq!(outcome.changed, 2);
+    assert_eq!(outcome.unchanged, 1);
+    assert_eq!(outcome.skipped, 2);
+    assert_eq!(outcome.domain.as_deref(), Some("mail.test"));
+    assert_eq!(
+        read_lines(&out),
+        vec![
+            "alice@mail.test:pw",
+            "bob@x.com:pw2",
+            "carol@mail.test:pa:ss",
+            "no-sep",
+            ""
+        ]
+    );
+
+    let back = temp.join("back.txt");
+    let outcome = ops::convert(&out, ops::ConvertMode::Username, ":", None, Some(&back)).unwrap();
+    assert_eq!(outcome.changed, 3);
+    assert_eq!(
+        read_lines(&back),
+        vec!["alice:pw", "bob:pw2", "carol:pa:ss", "no-sep", ""]
+    );
+
+    let again = temp.join("again.txt");
+    let outcome = ops::convert(&back, ops::ConvertMode::Username, ":", None, Some(&again)).unwrap();
+    assert_eq!(outcome.changed, 0);
+}
+
+#[test]
+fn convert_validates_domains() {
+    let temp = Temp::new("convert-domain");
+    let input = temp.write("list.txt", &["alice:pw"]);
+    assert!(ops::convert(&input, ops::ConvertMode::Email, ":", None, None).is_err());
+    assert!(ops::convert(
+        &input,
+        ops::ConvertMode::Username,
+        ":",
+        Some("mail.test"),
+        None
+    )
+    .is_err());
+    assert!(ops::normalize_domain("a@b").is_err());
+    assert!(ops::normalize_domain("bad domain").is_err());
+    assert_eq!(
+        ops::normalize_domain("@Example.COM").unwrap(),
+        "Example.COM"
+    );
+}

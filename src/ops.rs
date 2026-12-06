@@ -59,6 +59,26 @@ pub struct DedupeOutcome {
     pub removed: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConvertMode {
+    /// `user@host:pass` becomes `user:pass`.
+    Username,
+    /// `user:pass` becomes `user@domain:pass`.
+    Email,
+}
+
+pub struct ConvertOutcome {
+    pub input: PathBuf,
+    pub out: PathBuf,
+    pub mode: ConvertMode,
+    pub separator: String,
+    pub domain: Option<String>,
+    pub lines: u64,
+    pub changed: u64,
+    pub unchanged: u64,
+    pub skipped: u64,
+}
+
 pub struct ShuffleOutcome {
     pub input: PathBuf,
     pub out: PathBuf,
@@ -352,6 +372,128 @@ pub fn dedupe(
         lines,
         kept,
         removed: lines - kept,
+    })
+}
+
+/// Validate the domain used when appending an address: accept `example.com`
+/// or `@example.com`, reject spaces, extra `@` and separators.
+pub fn normalize_domain(raw: &str) -> Res<String> {
+    let domain = raw.trim().trim_start_matches('@');
+    if domain.is_empty() {
+        return Err("the email domain cannot be empty".to_string());
+    }
+    if domain.contains('@') || domain.contains(':') || domain.chars().any(char::is_whitespace) {
+        return Err(format!(
+            "`{domain}` does not look like a domain (try example.com)"
+        ));
+    }
+    Ok(domain.to_string())
+}
+
+pub fn convert(
+    input: &Path,
+    mode: ConvertMode,
+    separator: &str,
+    domain: Option<&str>,
+    out: Option<&Path>,
+) -> Res<ConvertOutcome> {
+    if separator.is_empty() {
+        return Err("the separator cannot be empty".to_string());
+    }
+    let domain = match mode {
+        ConvertMode::Username => {
+            if domain.is_some() {
+                return Err("a domain only applies when converting to email".to_string());
+            }
+            None
+        }
+        ConvertMode::Email => {
+            let raw = domain.ok_or_else(|| "converting to email needs a domain".to_string())?;
+            Some(normalize_domain(raw)?)
+        }
+    };
+
+    let sep_b = separator.as_bytes();
+    let tag = match mode {
+        ConvertMode::Username => "username",
+        ConvertMode::Email => "email",
+    };
+    let out_path = match out {
+        Some(path) => path.to_path_buf(),
+        None => util::unique_path(&util::default_out(input, tag)),
+    };
+    let eol = util::detect_eol(input)?;
+    let mut reader = LineReader::open(input)?;
+    let mut writer = util::writer_at(&out_path)?;
+    let mut lines = 0u64;
+    let mut changed = 0u64;
+    let mut unchanged = 0u64;
+    let mut skipped = 0u64;
+    let domain_bytes = domain.as_ref().map(|value| value.as_bytes().to_vec());
+
+    while let Some(line) = reader.next_line()? {
+        lines += 1;
+        let Some(pos) = find_sub(&line, sep_b) else {
+            skipped += 1;
+            util::write_line(&mut writer, &line, eol)?;
+            continue;
+        };
+        let field = &line[..pos];
+        let rest = &line[pos..];
+        if field.is_empty() {
+            skipped += 1;
+            util::write_line(&mut writer, &line, eol)?;
+            continue;
+        }
+
+        let rewritten: Option<Vec<u8>> = match mode {
+            ConvertMode::Username => match field.iter().rposition(|&byte| byte == b'@') {
+                Some(at) if at > 0 => {
+                    let mut buf = Vec::with_capacity(at + rest.len());
+                    buf.extend_from_slice(&field[..at]);
+                    buf.extend_from_slice(rest);
+                    Some(buf)
+                }
+                _ => None,
+            },
+            ConvertMode::Email => {
+                if field.contains(&b'@') {
+                    None
+                } else {
+                    let domain = domain_bytes.as_deref().unwrap_or_default();
+                    let mut buf = Vec::with_capacity(field.len() + 1 + domain.len() + rest.len());
+                    buf.extend_from_slice(field);
+                    buf.push(b'@');
+                    buf.extend_from_slice(domain);
+                    buf.extend_from_slice(rest);
+                    Some(buf)
+                }
+            }
+        };
+
+        match rewritten {
+            Some(buf) => {
+                changed += 1;
+                util::write_line(&mut writer, &buf, eol)?;
+            }
+            None => {
+                unchanged += 1;
+                util::write_line(&mut writer, &line, eol)?;
+            }
+        }
+    }
+    writer.flush().map_err(|e| format!("flush failed: {e}"))?;
+
+    Ok(ConvertOutcome {
+        input: input.to_path_buf(),
+        out: out_path,
+        mode,
+        separator: separator.to_string(),
+        domain,
+        lines,
+        changed,
+        unchanged,
+        skipped,
     })
 }
 

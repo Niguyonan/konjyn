@@ -23,6 +23,7 @@ subcommands for when you would rather stay in the shell.
 | **merge** | stack files (or a whole folder of `.txt`) into one |
 | **resep** | rewrite the field separator (`:` → `\|`, tab, strip it, …) |
 | **dedupe** | drop duplicate lines, or duplicate keys before a separator |
+| **convert** | rewrite the first field between `email:pass` and `username:pass` |
 | **shuffle** | randomize line order, with an optional reproducible seed |
 | **stats** | line/unique/key counts, separator guess, length spread |
 | **preview** | peek at the top of a list |
@@ -55,9 +56,10 @@ Run `konjyn` with no arguments (or `konjyn menu`) and pick a number or key:
 2 / m   merge      stack lists into one
 3 / r   resep      rewrite the field separator
 4 / d   dedupe     drop duplicate lines
-5 / h   shuffle    randomize line order
-6 / i   stats      inspect counts and quality
-7 / p   preview    peek at the first lines
+5 / c   convert    email <-> username
+6 / h   shuffle    randomize line order
+7 / i   stats      inspect counts and quality
+8 / p   preview    peek at the first lines
 0 / q   quit
 ```
 
@@ -75,6 +77,8 @@ konjyn resep <file> --from : --to '|' --all
 konjyn resep <file> --from : --to=""     # remove the separator
 konjyn dedupe <file> --by key --sep :
 konjyn dedupe <file> --ignore-case
+konjyn user <file>                       # alice@site.com:pw -> alice:pw
+konjyn email <file> --domain site.com    # alice:pw -> alice@site.com:pw
 konjyn shuffle <file> --seed 7
 konjyn stats <file>
 konjyn preview <file> -n 20
@@ -87,9 +91,13 @@ Useful flags:
 - `--sep C` — separator used by key mode; guessed from the file when omitted.
 - `--ignore-case` — compare case-insensitively.
 - `-o FILE` / `-o DIR` — explicit output file (or folder for split).
+- `--domain D` — domain appended by `konjyn email` (accepts `site.com` or
+  `@site.com`); already-addressed first fields are left alone.
 - `--seed N` — reproducible shuffle.
 - Separators accept `\t` (tab) and `\s` (space). An empty `--to=""` strips the
   separator.
+- `konjyn user` / `konjyn email` only rewrite lines that contain the separator;
+  blank fields and lines without one pass through untouched.
 
 Run `konjyn --help` for the full usage text.
 
@@ -99,7 +107,7 @@ Run `konjyn --help` for the full usage text.
 src/main.rs   CLI parsing and command dispatch
 src/menu.rs   interactive menu actions
 src/ui.rs     KONJYN wordmark, prompts, boxes, reports
-src/ops.rs    split / merge / resep / dedupe / shuffle / stats / preview
+src/ops.rs    split / merge / resep / dedupe / convert / shuffle / stats / preview
 src/util.rs   line IO, paths, formatting, SplitMix64 RNG
 tests/        integration tests for ops and the binary
 ```

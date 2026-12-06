@@ -1,4 +1,4 @@
-use konjyn::ops::{self, DedupeMode, SplitMode};
+use konjyn::ops::{self, ConvertMode, DedupeMode, SplitMode};
 use konjyn::ui;
 use konjyn::util::{self, Res};
 use std::path::{Path, PathBuf};
@@ -32,6 +32,8 @@ fn run(args: &[String]) -> Res<()> {
         Some("merge") => cmd_merge(&args[1..]),
         Some("resep") => cmd_resep(&args[1..]),
         Some("dedupe") => cmd_dedupe(&args[1..]),
+        Some("user") | Some("username") => cmd_convert(&args[1..], ConvertMode::Username),
+        Some("email") => cmd_convert(&args[1..], ConvertMode::Email),
         Some("shuffle") => cmd_shuffle(&args[1..]),
         Some("stats") => cmd_stats(&args[1..]),
         Some("preview") => cmd_preview(&args[1..]),
@@ -214,6 +216,36 @@ fn cmd_dedupe(args: &[String]) -> Res<()> {
     let out = parsed.value(&["o", "out"]).map(PathBuf::from);
     let outcome = ops::dedupe(&input, out.as_deref(), &mode, ignore_case)?;
     ui::show_dedupe(&outcome);
+    Ok(())
+}
+
+fn cmd_convert(args: &[String], mode: ConvertMode) -> Res<()> {
+    let parsed = parse(args, &["sep", "domain", "o", "out"], &["h", "help"])?;
+    if parsed.flag(&["h", "help"]) {
+        ui::help();
+        return Ok(());
+    }
+    let input = input_arg(&parsed)?;
+    let separator = match parsed.value(&["sep"]) {
+        Some(raw) => util::parse_sep(raw)?,
+        None => ops::guess_separator(&input).unwrap_or_else(|| ":".to_string()),
+    };
+    let domain = match mode {
+        ConvertMode::Email => Some(
+            parsed
+                .value(&["domain"])
+                .ok_or_else(|| "converting to email needs --domain".to_string())?,
+        ),
+        ConvertMode::Username => {
+            if parsed.value(&["domain"]).is_some() {
+                return Err("--domain only applies to `konjyn email`".to_string());
+            }
+            None
+        }
+    };
+    let out = parsed.value(&["o", "out"]).map(PathBuf::from);
+    let outcome = ops::convert(&input, mode, &separator, domain, out.as_deref())?;
+    ui::show_convert(&outcome);
     Ok(())
 }
 

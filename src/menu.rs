@@ -1,6 +1,6 @@
 //! The interactive menu — the friendly face of the toolkit.
 
-use crate::ops::{self, DedupeMode, SplitMode};
+use crate::ops::{self, ConvertMode, DedupeMode, SplitMode};
 use crate::ui;
 use crate::util::{self, Res};
 use std::path::{Path, PathBuf};
@@ -42,15 +42,19 @@ pub fn run() -> Res<()> {
                 action_dedupe(&mut state)?;
                 true
             }
-            "5" | "h" | "shuffle" => {
+            "5" | "c" | "convert" => {
+                action_convert(&mut state)?;
+                true
+            }
+            "6" | "h" | "shuffle" => {
                 action_shuffle(&mut state)?;
                 true
             }
-            "6" | "i" | "stats" => {
+            "7" | "i" | "stats" => {
                 action_stats(&mut state)?;
                 true
             }
-            "7" | "p" | "preview" => {
+            "8" | "p" | "preview" => {
                 action_preview(&mut state)?;
                 true
             }
@@ -185,6 +189,38 @@ fn action_dedupe(state: &mut State) -> Res<()> {
 
     match ops::dedupe(&input, out.as_deref(), &mode, ignore_case) {
         Ok(outcome) => ui::show_dedupe(&outcome),
+        Err(err) => ui::error(&err),
+    }
+    Ok(())
+}
+
+fn action_convert(state: &mut State) -> Res<()> {
+    let input = ui::ask_input_file("input list", state.last_file.as_deref())?;
+    state.last_file = Some(input.clone());
+
+    let to_username = ui::ask_bool("turn email:pass into username:pass", true)?;
+    let separator = ui::ask_separator("separator", &sep_default(&input))?;
+    let domain = if to_username {
+        None
+    } else {
+        let domain = loop {
+            let raw = ui::ask("domain to append (e.g. example.com)", None)?;
+            match ops::normalize_domain(&raw) {
+                Ok(domain) => break domain,
+                Err(err) => ui::error(&err),
+            }
+        };
+        Some(domain)
+    };
+    let mode = if to_username {
+        ConvertMode::Username
+    } else {
+        ConvertMode::Email
+    };
+    let out = ui::prompt_opt("output file [blank = auto]")?.map(PathBuf::from);
+
+    match ops::convert(&input, mode, &separator, domain.as_deref(), out.as_deref()) {
+        Ok(outcome) => ui::show_convert(&outcome),
         Err(err) => ui::error(&err),
     }
     Ok(())

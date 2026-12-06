@@ -99,14 +99,15 @@ pub fn screen(last: Option<&Path>) {
 }
 
 pub fn menu() {
-    let items: [(&str, &str, &str); 8] = [
+    let items: [(&str, &str, &str); 9] = [
         ("1", "split", "cut one list into chunks"),
         ("2", "merge", "stack lists into one"),
         ("3", "resep", "rewrite the field separator"),
         ("4", "dedupe", "drop duplicate lines"),
-        ("5", "shuffle", "randomize line order"),
-        ("6", "stats", "inspect counts and quality"),
-        ("7", "preview", "peek at the first lines"),
+        ("5", "convert", "email <-> username"),
+        ("6", "shuffle", "randomize line order"),
+        ("7", "stats", "inspect counts and quality"),
+        ("8", "preview", "peek at the first lines"),
         ("0", "quit", "leave konjyn"),
     ];
     let widest = items
@@ -295,6 +296,27 @@ pub fn show_dedupe(outcome: &ops::DedupeOutcome) {
         ("output", outcome.out.display().to_string()),
     ];
     report("dedupe", &rows);
+}
+
+pub fn show_convert(outcome: &ops::ConvertOutcome) {
+    let mode = match outcome.mode {
+        ops::ConvertMode::Username => "email -> username",
+        ops::ConvertMode::Email => "username -> email",
+    };
+    let mut rows = vec![
+        ("input", outcome.input.display().to_string()),
+        ("mode", mode.to_string()),
+        ("separator", util::escape_sep(&outcome.separator)),
+    ];
+    if let Some(domain) = &outcome.domain {
+        rows.push(("domain", domain.clone()));
+    }
+    rows.push(("lines", util::fmt_num(outcome.lines)));
+    rows.push(("changed", util::fmt_num(outcome.changed)));
+    rows.push(("unchanged", util::fmt_num(outcome.unchanged)));
+    rows.push(("skipped", util::fmt_num(outcome.skipped)));
+    rows.push(("output", outcome.out.display().to_string()));
+    report("convert", &rows);
 }
 
 pub fn show_shuffle(outcome: &ops::ShuffleOutcome) {
@@ -500,6 +522,8 @@ pub fn help() {
     println!("          [--dedupe] [--by line|key] [--sep C] [--ignore-case] [-o FILE]");
     println!("    konjyn resep <file> --from C --to C [--all] [-o FILE]");
     println!("    konjyn dedupe <file> [--by line|key] [--sep C] [--ignore-case] [-o FILE]");
+    println!("    konjyn user <file> [--sep C] [-o FILE]");
+    println!("    konjyn email <file> --domain D [--sep C] [-o FILE]");
     println!("    konjyn shuffle <file> [--seed N] [-o FILE]");
     println!("    konjyn stats <file> [--sep C]");
     println!("    konjyn preview <file> [-n N]");
@@ -507,7 +531,8 @@ pub fn help() {
     println!("  {}", bold("NOTES"));
     println!("    · separators accept \\t (tab) and \\s (space); `--to \"\"` removes one");
     println!("    · outputs land in combo_out/ next to the input and never overwrite");
-    println!("    · menu keys also work: s m r d h i p q");
+    println!("    · convert rewrites the first field only; other lines pass through");
+    println!("    · menu keys also work: s m r d c h i p q");
     println!();
     println!();
 }

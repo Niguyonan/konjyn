@@ -28,7 +28,8 @@ fn help_and_version_run() {
 
     let version = Command::new(bin()).arg("--version").output().unwrap();
     assert!(version.status.success());
-    assert!(String::from_utf8_lossy(&version.stdout).contains("konjyn 0.1.0"));
+    assert!(String::from_utf8_lossy(&version.stdout)
+        .contains(concat!("konjyn ", env!("CARGO_PKG_VERSION"))));
 }
 
 #[test]
@@ -88,7 +89,7 @@ fn cli_split_and_resep_roundtrip() {
 
 #[test]
 fn menu_runs_with_piped_answers() {
-    // 6 = stats, answer the prompts, then 0 = quit.
+    // 7 = stats, answer the prompts, then 0 = quit.
     let dir = scratch("menu");
     let input = dir.join("list.txt");
     fs::write(&input, "a:1\na:2\nb:3\n").unwrap();
@@ -103,7 +104,7 @@ fn menu_runs_with_piped_answers() {
         .and_then(|mut child| {
             use std::io::Write;
             let stdin = child.stdin.as_mut().unwrap();
-            writeln!(stdin, "6")?;
+            writeln!(stdin, "7")?;
             writeln!(stdin, "{}", input.display())?;
             writeln!(stdin, "n")?;
             writeln!(stdin)?;
@@ -117,5 +118,51 @@ fn menu_runs_with_piped_answers() {
     assert!(text.contains("operations"));
     assert!(text.contains("stats"));
     assert!(text.contains("duplicates"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_converts_users_and_emails() {
+    let dir = scratch("convert");
+    let input = dir.join("list.txt");
+    fs::write(&input, "alice@example.com:pw\nbob:pw2\n").unwrap();
+
+    let users = dir.join("users.txt");
+    let result = Command::new(bin())
+        .args([
+            "user",
+            input.to_str().unwrap(),
+            "-o",
+            users.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert_eq!(fs::read_to_string(&users).unwrap(), "alice:pw\nbob:pw2\n");
+
+    let mails = dir.join("mails.txt");
+    let result = Command::new(bin())
+        .args([
+            "email",
+            input.to_str().unwrap(),
+            "--domain",
+            "mail.test",
+            "-o",
+            mails.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert_eq!(
+        fs::read_to_string(&mails).unwrap(),
+        "alice@example.com:pw\nbob@mail.test:pw2\n"
+    );
+
+    let missing_domain = Command::new(bin())
+        .args(["email", input.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!missing_domain.status.success());
+
     let _ = fs::remove_dir_all(&dir);
 }
