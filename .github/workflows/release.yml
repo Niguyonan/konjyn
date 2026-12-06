@@ -96,7 +96,7 @@ jobs:
           Copy-Item konjyn.conf, README.md, LICENSE "stage/$name/"
           Compress-Archive -Path "stage/$name/*" -DestinationPath "dist/$name.zip" -Force
           $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $name.zip" | Set-Content -NoNewline "dist/$name.zip.sha256"
+          "$hash  $name.zip`n" | Set-Content -NoNewline -Encoding ascii "dist/$name.zip.sha256"
           Get-ChildItem dist
 
       - uses: actions/upload-artifact@v4
@@ -119,8 +119,13 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          cat -- *.sha256 > SHA256SUMS
+          : > SHA256SUMS
+          for f in *.sha256; do
+            tr -d '\r' < "$f" >> SHA256SUMS
+            [ -z "$(tail -c1 SHA256SUMS)" ] || echo >> SHA256SUMS
+          done
           sha256sum -c SHA256SUMS
+          cat SHA256SUMS
           ls -l
 
       - uses: softprops/action-gh-release@v2
