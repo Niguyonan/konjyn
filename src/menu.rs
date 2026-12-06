@@ -1,7 +1,7 @@
 //! The interactive menu — the friendly face of the toolkit.
 
 use crate::config;
-use crate::ops::{self, ConvertMode, DedupeMode, SplitMode};
+use crate::ops::{self, ConvertMode, DedupeMode, DomainSource, SplitMode};
 use crate::ui;
 use crate::util::{self, Res};
 use std::path::{Path, PathBuf};
@@ -217,14 +217,27 @@ fn action_convert(state: &mut State) -> Res<()> {
     };
     let out = ui::prompt_opt("output file [blank = auto]")?.map(PathBuf::from);
 
-    match ops::convert(&input, mode, &separator, domain.as_deref(), out.as_deref()) {
+    match ops::convert(&input, mode, &separator, domain, out.as_deref()) {
         Ok(outcome) => ui::show_convert(&outcome),
         Err(err) => ui::error(&err),
     }
     Ok(())
 }
 
-fn ask_domain(cfg: &config::DomainConfig) -> Res<String> {
+/// Ask for a seed. A blank entry draws a fresh one and reports it afterwards.
+fn ask_seed() -> Res<(u64, bool)> {
+    loop {
+        match ui::prompt_opt("seed [blank = random]")? {
+            None => return Ok((util::Rng::entropy_seed(), false)),
+            Some(raw) => match raw.trim().parse::<u64>() {
+                Ok(value) => return Ok((value, true)),
+                Err(_) => ui::error("seed must be a whole number"),
+            },
+        }
+    }
+}
+
+fn ask_domain(cfg: &config::DomainConfig) -> Res<DomainSource> {
     println!();
     println!("  {}", ui::dim("email domains:"));
     let rows = cfg.domains.len().div_ceil(2);
@@ -245,6 +258,7 @@ fn ask_domain(cfg: &config::DomainConfig) -> Res<String> {
         }
         println!("{line}");
     }
+    println!("    {}  random domain per line", ui::cyan(" r"));
     println!("    {}  custom domain", ui::cyan(" c"));
     if let Some(path) = &cfg.path {
         println!("  {}", ui::dim(&format!("config {}", path.display())));
@@ -260,18 +274,26 @@ fn ask_domain(cfg: &config::DomainConfig) -> Res<String> {
 
     loop {
         let raw = ui::ask("domain", Some("1"))?;
+        if raw.eq_ignore_ascii_case("r") || raw.eq_ignore_ascii_case("random") {
+            let (seed, seed_was_given) = ask_seed()?;
+            return Ok(DomainSource::Random {
+                domains: cfg.domains.clone(),
+                seed,
+                seed_was_given,
+            });
+        }
         if raw.eq_ignore_ascii_case("c") || raw.eq_ignore_ascii_case("custom") {
             loop {
                 let custom = ui::ask("custom domain (e.g. example.com)", None)?;
                 match ops::normalize_domain(&custom) {
-                    Ok(domain) => return Ok(domain),
+                    Ok(domain) => return Ok(DomainSource::Fixed(domain)),
                     Err(err) => ui::error(&err),
                 }
             }
         }
         if let Ok(index) = raw.parse::<usize>() {
             if (1..=cfg.domains.len()).contains(&index) {
-                return Ok(cfg.domains[index - 1].clone());
+                return Ok(DomainSource::Fixed(cfg.domains[index - 1].clone()));
             }
             ui::error(&format!(
                 "pick a number between 1 and {}",
@@ -280,7 +302,7 @@ fn ask_domain(cfg: &config::DomainConfig) -> Res<String> {
             continue;
         }
         match config::resolve(&raw, &cfg.domains) {
-            Ok(domain) => return Ok(domain),
+            Ok(domain) => return Ok(DomainSource::Fixed(domain)),
             Err(err) => ui::error(&err),
         }
     }

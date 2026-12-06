@@ -1,5 +1,5 @@
 use konjyn::config;
-use konjyn::ops::{self, ConvertMode, DedupeMode, SplitMode};
+use konjyn::ops::{self, ConvertMode, DedupeMode, DomainSource, SplitMode};
 use konjyn::ui;
 use konjyn::util::{self, Res};
 use std::path::{Path, PathBuf};
@@ -223,7 +223,7 @@ fn cmd_dedupe(args: &[String]) -> Res<()> {
 }
 
 fn cmd_convert(args: &[String], mode: ConvertMode) -> Res<()> {
-    let parsed = parse(args, &["sep", "domain", "o", "out"], &["h", "help"])?;
+    let parsed = parse(args, &["sep", "domain", "seed", "o", "out"], &["h", "help"])?;
     if parsed.flag(&["h", "help"]) {
         ui::help();
         return Ok(());
@@ -235,24 +235,45 @@ fn cmd_convert(args: &[String], mode: ConvertMode) -> Res<()> {
     };
     let domain = match mode {
         ConvertMode::Email => {
-            let raw = parsed
-                .value(&["domain"])
-                .ok_or_else(|| "converting to email needs --domain".to_string())?;
+            let raw_domain = parsed.value(&["domain"]);
+            let raw_seed = parsed.value(&["seed"]);
+            if raw_domain.is_some() && raw_seed.is_some() {
+                return Err("use either --domain or --seed, not both".to_string());
+            }
+            if raw_domain.is_none() && raw_seed.is_none() {
+                return Err("converting to email needs --domain D or --seed N".to_string());
+            }
             let cfg = config::load();
             for warning in &cfg.warnings {
                 ui::warn(warning);
             }
-            Some(config::resolve(raw, &cfg.domains)?)
+            Some(match (raw_domain, raw_seed) {
+                (Some(raw), None) => DomainSource::Fixed(config::resolve(raw, &cfg.domains)?),
+                (None, Some(raw)) => {
+                    let seed = raw
+                        .parse::<u64>()
+                        .map_err(|_| format!("--seed expects a whole number, got `{raw}`"))?;
+                    DomainSource::Random {
+                        domains: cfg.domains,
+                        seed,
+                        seed_was_given: true,
+                    }
+                }
+                _ => unreachable!("--domain and --seed combos were checked above"),
+            })
         }
         ConvertMode::Username => {
             if parsed.value(&["domain"]).is_some() {
                 return Err("--domain only applies to `konjyn email`".to_string());
             }
+            if parsed.value(&["seed"]).is_some() {
+                return Err("--seed only applies to `konjyn email`".to_string());
+            }
             None
         }
     };
     let out = parsed.value(&["o", "out"]).map(PathBuf::from);
-    let outcome = ops::convert(&input, mode, &separator, domain.as_deref(), out.as_deref())?;
+    let outcome = ops::convert(&input, mode, &separator, domain, out.as_deref())?;
     ui::show_convert(&outcome);
     Ok(())
 }

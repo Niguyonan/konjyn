@@ -1,4 +1,4 @@
-use konjyn::ops::{self, DedupeMode, SplitMode};
+use konjyn::ops::{self, DedupeMode, DomainSource, SplitMode};
 use konjyn::util;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -337,14 +337,17 @@ fn convert_usernames_to_emails_with_domain() {
         &input,
         ops::ConvertMode::Email,
         ":",
-        Some("@mail.test"),
+        Some(DomainSource::Fixed("@mail.test".to_string())),
         Some(&out),
     )
     .unwrap();
     assert_eq!(outcome.changed, 2);
     assert_eq!(outcome.unchanged, 1);
     assert_eq!(outcome.skipped, 2);
-    assert_eq!(outcome.domain.as_deref(), Some("mail.test"));
+    match &outcome.domain {
+        Some(DomainSource::Fixed(domain)) => assert_eq!(domain, "mail.test"),
+        other => panic!("expected a fixed domain, got {other:?}"),
+    }
     assert_eq!(
         read_lines(&out),
         vec![
@@ -378,7 +381,7 @@ fn convert_validates_domains() {
         &input,
         ops::ConvertMode::Username,
         ":",
-        Some("mail.test"),
+        Some(DomainSource::Fixed("mail.test".to_string())),
         None
     )
     .is_err());
@@ -390,4 +393,130 @@ fn convert_validates_domains() {
         ops::normalize_domain("@Example.COM").unwrap(),
         "Example.COM"
     );
+}
+
+#[test]
+fn convert_random_domains_follow_the_seed() {
+    let temp = Temp::new("convert-random");
+    let lines: Vec<String> = (1..=60).map(|i| format!("user{i}:pw{i}")).collect();
+    let refs: Vec<&str> = lines.iter().map(|s| s.as_str()).collect();
+    let input = temp.write("list.txt", &refs);
+    let pool = vec![
+        "alpha.test".to_string(),
+        "beta.test".to_string(),
+        "gamma.test".to_string(),
+    ];
+
+    let seeded = |seed: u64| DomainSource::Random {
+        domains: pool.clone(),
+        seed,
+        seed_was_given: true,
+    };
+
+    let first = temp.join("first.txt");
+    let outcome = ops::convert(
+        &input,
+        ops::ConvertMode::Email,
+        ":",
+        Some(seeded(7)),
+        Some(&first),
+    )
+    .unwrap();
+    assert_eq!(outcome.changed, 60);
+    assert_eq!(outcome.unchanged, 0);
+    match &outcome.domain {
+        Some(DomainSource::Random {
+            domains,
+            seed,
+            seed_was_given,
+        }) => {
+            assert_eq!(domains.len(), 3);
+            assert_eq!(*seed, 7);
+            assert!(*seed_was_given);
+        }
+        other => panic!("expected random domains, got {other:?}"),
+    }
+
+    let first_lines = read_lines(&first);
+    let mut used = [false; 3];
+    for (index, line) in first_lines.iter().enumerate() {
+        let slot = pool
+            .iter()
+            .position(|domain| line.contains(&format!("@{domain}:")))
+            .unwrap_or_else(|| panic!("line carries no pool domain: {line}"));
+        used[slot] = true;
+        assert!(line.starts_with(&format!("user{}@", index + 1)));
+    }
+    assert!(
+        used.iter().all(|hit| *hit),
+        "every domain should show up: {used:?}"
+    );
+
+    // The same seed reproduces the file byte for byte.
+    let again = temp.join("again.txt");
+    ops::convert(
+        &input,
+        ops::ConvertMode::Email,
+        ":",
+        Some(seeded(7)),
+        Some(&again),
+    )
+    .unwrap();
+    assert_eq!(fs::read(&first).unwrap(), fs::read(&again).unwrap());
+
+    // A per-username draw keeps the mapping stable when the list is reordered.
+    let reversed: Vec<&str> = refs.iter().rev().copied().collect();
+    let reversed_input = temp.write("reversed.txt", &reversed);
+    let reversed_out = temp.join("reversed-out.txt");
+    ops::convert(
+        &reversed_input,
+        ops::ConvertMode::Email,
+        ":",
+        Some(seeded(7)),
+        Some(&reversed_out),
+    )
+    .unwrap();
+    let mut sorted_first = first_lines.clone();
+    let mut sorted_reversed = read_lines(&reversed_out);
+    sorted_first.sort();
+    sorted_reversed.sort();
+    assert_eq!(sorted_first, sorted_reversed);
+
+    // Another seed shuffles the assignments.
+    let other = temp.join("other.txt");
+    ops::convert(
+        &input,
+        ops::ConvertMode::Email,
+        ":",
+        Some(seeded(8)),
+        Some(&other),
+    )
+    .unwrap();
+    assert_ne!(fs::read(&first).unwrap(), fs::read(&other).unwrap());
+
+    // An empty or invalid pool is rejected before anything is written.
+    assert!(ops::convert(
+        &input,
+        ops::ConvertMode::Email,
+        ":",
+        Some(DomainSource::Random {
+            domains: Vec::new(),
+            seed: 1,
+            seed_was_given: true,
+        }),
+        None
+    )
+    .is_err());
+    assert!(ops::convert(
+        &input,
+        ops::ConvertMode::Email,
+        ":",
+        Some(DomainSource::Random {
+            domains: vec!["bad domain".to_string()],
+            seed: 1,
+            seed_was_given: true,
+        }),
+        None
+    )
+    .is_err());
 }

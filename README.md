@@ -151,6 +151,7 @@ konjyn dedupe <file> --ignore-case
 konjyn user <file>                       # alice@site.com:pw -> alice:pw
 konjyn email <file> --domain site.com    # alice:pw -> alice@site.com:pw
 konjyn email <file> --domain gmail       # preset -> alice@gmail.com:pw
+konjyn email <file> --seed 7             # random domain per line from the list
 konjyn domains                           # list presets + config path
 konjyn domains add corp.example          # save a custom domain
 konjyn shuffle <file> --seed 7
@@ -168,7 +169,8 @@ Useful flags:
 - `--domain D` — domain appended by `konjyn email` (accepts `site.com`,
   `@site.com`, or a preset label such as `gmail`); already-addressed first
   fields are left alone.
-- `--seed N` — reproducible shuffle.
+- `--seed N` — reproducible shuffle, and random-domain email conversion:
+  `konjyn email --seed N` spreads the configured domains over the list.
 - Separators accept `\t` (tab) and `\s` (space). An empty `--to=""` strips the
   separator.
 - `konjyn user` / `konjyn email` only rewrite lines that contain the separator;
@@ -217,6 +219,19 @@ The parser is deliberately forgiving: unknown sections/settings and malformed
 domains become warnings (printed by `konjyn config` / `konjyn domains`) instead
 of aborting. `email --domain gmail` matches a preset by its first label, and
 the menu picker in option `5 / c` lists the same effective domains.
+
+Instead of one fixed domain, `konjyn email --seed N` draws a domain per line
+from the same list:
+
+```sh
+konjyn email list.txt --seed 7      # alice@hotmail.com, bob@proton.me, ...
+```
+
+The draw is keyed on the seed and the username, so it is reproducible and stays
+stable when the list is reordered or merged — the same seed gives the same
+username the same domain every time. Reproduce a run by reusing its seed (the
+report prints it); in the menu picker choose `r` at the domain prompt and leave
+the seed blank for a fresh one.
 
 ## Layout
 

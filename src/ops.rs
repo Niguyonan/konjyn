@@ -67,12 +67,26 @@ pub enum ConvertMode {
     Email,
 }
 
+/// Where the domain for a `username -> email` rewrite comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DomainSource {
+    /// One domain for every rewritten line.
+    Fixed(String),
+    /// A domain per line, chosen from `domains` by a seeded, per-username RNG.
+    Random {
+        domains: Vec<String>,
+        seed: u64,
+        /// False when the seed was generated instead of supplied by the user.
+        seed_was_given: bool,
+    },
+}
+
 pub struct ConvertOutcome {
     pub input: PathBuf,
     pub out: PathBuf,
     pub mode: ConvertMode,
     pub separator: String,
-    pub domain: Option<String>,
+    pub domain: Option<DomainSource>,
     pub lines: u64,
     pub changed: u64,
     pub unchanged: u64,
@@ -393,11 +407,23 @@ pub fn normalize_domain(raw: &str) -> Res<String> {
     Ok(domain.to_string())
 }
 
+/// Stable per-username draw: the same seed and first field always land on the
+/// same domain, whatever order the list is in. FNV-1a spreads the bytes, then a
+/// SplitMix64 step spreads the result over the pool.
+fn seeded_domain_index(seed: u64, field: &[u8], len: usize) -> usize {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64 ^ seed;
+    for &byte in field {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    Rng::new(hash ^ seed.rotate_left(32)).below(len)
+}
+
 pub fn convert(
     input: &Path,
     mode: ConvertMode,
     separator: &str,
-    domain: Option<&str>,
+    domain: Option<DomainSource>,
     out: Option<&Path>,
 ) -> Res<ConvertOutcome> {
     if separator.is_empty() {
@@ -411,8 +437,32 @@ pub fn convert(
             None
         }
         ConvertMode::Email => {
-            let raw = domain.ok_or_else(|| "converting to email needs a domain".to_string())?;
-            Some(normalize_domain(raw)?)
+            let source = domain
+                .ok_or_else(|| "converting to email needs a domain or a domain list".to_string())?;
+            Some(match source {
+                DomainSource::Fixed(raw) => DomainSource::Fixed(normalize_domain(&raw)?),
+                DomainSource::Random {
+                    domains,
+                    seed,
+                    seed_was_given,
+                } => {
+                    if domains.is_empty() {
+                        return Err("the email domain list is empty".to_string());
+                    }
+                    let mut pool: Vec<String> = Vec::with_capacity(domains.len());
+                    for raw in &domains {
+                        let domain = normalize_domain(raw)?;
+                        if !pool.iter().any(|known| known.eq_ignore_ascii_case(&domain)) {
+                            pool.push(domain);
+                        }
+                    }
+                    DomainSource::Random {
+                        domains: pool,
+                        seed,
+                        seed_was_given,
+                    }
+                }
+            })
         }
     };
 
@@ -432,7 +482,6 @@ pub fn convert(
     let mut changed = 0u64;
     let mut unchanged = 0u64;
     let mut skipped = 0u64;
-    let domain_bytes = domain.as_ref().map(|value| value.as_bytes().to_vec());
 
     while let Some(line) = reader.next_line()? {
         lines += 1;
@@ -463,11 +512,23 @@ pub fn convert(
                 if field.contains(&b'@') {
                     None
                 } else {
-                    let domain = domain_bytes.as_deref().unwrap_or_default();
-                    let mut buf = Vec::with_capacity(field.len() + 1 + domain.len() + rest.len());
+                    let domain_bytes: &[u8] = match domain.as_ref() {
+                        Some(DomainSource::Fixed(value)) => value.as_bytes(),
+                        Some(DomainSource::Random { domains, seed, .. }) => {
+                            let index = seeded_domain_index(*seed, field, domains.len());
+                            domains[index].as_bytes()
+                        }
+                        None => {
+                            return Err(
+                                "internal error: email conversion without a domain".to_string()
+                            )
+                        }
+                    };
+                    let mut buf =
+                        Vec::with_capacity(field.len() + 1 + domain_bytes.len() + rest.len());
                     buf.extend_from_slice(field);
                     buf.push(b'@');
-                    buf.extend_from_slice(domain);
+                    buf.extend_from_slice(domain_bytes);
                     buf.extend_from_slice(rest);
                     Some(buf)
                 }

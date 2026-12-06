@@ -187,6 +187,79 @@ fn cli_converts_users_and_emails() {
 }
 
 #[test]
+fn cli_email_seed_picks_from_configured_domains() {
+    let dir = scratch("email-seed");
+    let input = dir.join("list.txt");
+    let body: String = (1..=12).map(|i| format!("user{i}:pw{i}\n")).collect();
+    fs::write(&input, body).unwrap();
+    let cfg = dir.join("config.conf");
+    fs::write(&cfg, "[domains]\na.test\nb.test\n").unwrap();
+
+    let run = |out: &std::path::Path| {
+        Command::new(bin())
+            .args([
+                "email",
+                input.to_str().unwrap(),
+                "--seed",
+                "9",
+                "-o",
+                out.to_str().unwrap(),
+            ])
+            .env("KONJYN_CONFIG", &cfg)
+            .output()
+            .unwrap()
+    };
+
+    let first = dir.join("first.txt");
+    let result = run(&first);
+    assert!(result.status.success());
+    let report = String::from_utf8_lossy(&result.stdout);
+    assert!(report.contains("random from 2 available"));
+    assert!(report.contains("seed"));
+    let first_text = fs::read_to_string(&first).unwrap();
+    for line in first_text.lines() {
+        assert!(
+            line.contains("@a.test:") || line.contains("@b.test:"),
+            "unexpected domain in {line}"
+        );
+    }
+
+    let second = dir.join("second.txt");
+    assert!(run(&second).status.success());
+    assert_eq!(first_text, fs::read_to_string(&second).unwrap());
+
+    let both = Command::new(bin())
+        .args([
+            "email",
+            input.to_str().unwrap(),
+            "--seed",
+            "1",
+            "--domain",
+            "gmail.com",
+        ])
+        .output()
+        .unwrap();
+    assert!(!both.status.success());
+    assert!(String::from_utf8_lossy(&both.stderr).contains("not both"));
+
+    let wrong_mode = Command::new(bin())
+        .args(["user", input.to_str().unwrap(), "--seed", "1"])
+        .output()
+        .unwrap();
+    assert!(!wrong_mode.status.success());
+    assert!(String::from_utf8_lossy(&wrong_mode.stderr).contains("--seed only applies"));
+
+    let bad_seed = Command::new(bin())
+        .args(["email", input.to_str().unwrap(), "--seed", "nope"])
+        .output()
+        .unwrap();
+    assert!(!bad_seed.status.success());
+    assert!(String::from_utf8_lossy(&bad_seed.stderr).contains("whole number"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn cli_domains_lists_and_adds_custom_entries() {
     let dir = scratch("domains");
     let cfg = dir.join("config.conf");

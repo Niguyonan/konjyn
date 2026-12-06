@@ -488,8 +488,18 @@ pub fn show_convert(outcome: &ops::ConvertOutcome) {
         ("mode", mode.to_string()),
         ("separator", util::escape_sep(&outcome.separator)),
     ];
-    if let Some(domain) = &outcome.domain {
-        rows.push(("domain", domain.clone()));
+    match &outcome.domain {
+        Some(ops::DomainSource::Fixed(domain)) => rows.push(("domain", domain.clone())),
+        Some(ops::DomainSource::Random {
+            domains,
+            seed,
+            seed_was_given,
+        }) => {
+            rows.push(("domain", format!("random from {} available", domains.len())));
+            let note = if *seed_was_given { "" } else { " (generated)" };
+            rows.push(("seed", format!("{seed}{note}")));
+        }
+        None => {}
     }
     rows.push(("lines", util::fmt_num(outcome.lines)));
     rows.push(("changed", util::fmt_num(outcome.changed)));
@@ -784,6 +794,7 @@ pub fn help() {
     println!("    konjyn dedupe <file> [--by line|key] [--sep C] [--ignore-case] [-o FILE]");
     println!("    konjyn user <file> [--sep C] [-o FILE]");
     println!("    konjyn email <file> --domain D [--sep C] [-o FILE]");
+    println!("    konjyn email <file> --seed N [--sep C] [-o FILE]");
     println!("    konjyn shuffle <file> [--seed N] [-o FILE]");
     println!("    konjyn stats <file> [--sep C]");
     println!("    konjyn preview <file> [-n N]");
@@ -811,6 +822,10 @@ pub fn help() {
     );
     println!(
         "    {} `--domain gmail` expands a preset; `konjyn domains` lists them",
+        dot()
+    );
+    println!(
+        "    {} `--seed N` picks a random domain per line - same seed, same emails",
         dot()
     );
     println!(
