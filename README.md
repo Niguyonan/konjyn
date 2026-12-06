@@ -15,6 +15,10 @@ A small, dependency-free Rust CLI for reshaping line-based lists. It ships
 with a menu-driven terminal UI (and the ASCII wordmark above), plus scriptable
 subcommands for when you would rather stay in the shell.
 
+<img src="screenshots/menu.png" width="760" alt="KONJYN interactive menu">
+
+*The menu — run `konjyn` with no arguments. The screenshot uses `KONJYN_ASCII=1`.*
+
 ## What it does
 
 | Operation | What it means |
@@ -41,7 +45,9 @@ cargo build --release
 ./target/release/konjyn
 ```
 
-There are no external crates, so the build works offline. Tests:
+There are no external crates, so the build works offline. For terminals (or
+screenshot tools) without the Unicode box glyphs, set `KONJYN_ASCII=1` to get a
+plain-ASCII banner and borders. Tests:
 
 ```sh
 cargo test
@@ -107,27 +113,45 @@ Run `konjyn --help` for the full usage text.
 
 ## Email domains & config
 
-`konjyn email` ships with the usual provider presets:
+Presets live in [`konjyn.conf`](konjyn.conf) — a small KONJYN-format file, not
+compiled code. Edit it, restart the binary, and the change is live; **no
+rebuild required**. The binary embeds a copy so it still works when no file is
+found.
 
+```ini
+konjyn-version = 1
+
+[domains]
+gmail.com
+hotmail.com
+domain = outlook.com   # `domain = x` also works
+# or ; starts a comment
 ```
-gmail.com       googlemail.com   hotmail.com     outlook.com
-live.com        yahoo.com        ymail.com       icloud.com
-aol.com         proton.me        protonmail.com  gmx.com
-zoho.com        yandex.com       mail.ru         qq.com
-163.com         126.com
+
+Lookup order (first existing file wins):
+
+1. `$KONJYN_CONFIG`
+2. `$XDG_CONFIG_HOME/konjyn/config.conf` (or `~/.config/konjyn/config.conf`,
+   `%APPDATA%\konjyn\config.conf` on Windows)
+3. `./konjyn.conf` (current folder)
+4. `konjyn.conf` next to the executable
+5. the built-in copy
+
+Manage it from the CLI:
+
+```sh
+konjyn config                    # status, active file, init path
+konjyn config init               # create the editable config
+konjyn config init --force       # reset it to the shipped defaults
+konjyn config path               # print the init path
+konjyn domains                   # list the domains currently in use
+konjyn domains add corp.example  # append to the active config
 ```
 
-Add your own with `konjyn domains add example.com`, or edit the config file
-directly — one domain per line, `#` starts a comment, blanks are ignored:
-
-- `$XDG_CONFIG_HOME/konjyn/domains.txt`
-- otherwise `~/.config/konjyn/domains.txt` (`%APPDATA%\konjyn\domains.txt`
-  on Windows)
-- `KONJYN_CONFIG=/path/to/domains.txt` overrides the location
-
-`konjyn domains` prints the merged list and the config path it used. In the
-menu, option `5 / c` shows a numbered picker: choose an index, type a preset
-name like `gmail`, or `c` for a custom domain.
+The parser is deliberately forgiving: unknown sections/settings and malformed
+domains become warnings (printed by `konjyn config` / `konjyn domains`) instead
+of aborting. `email --domain gmail` matches a preset by its first label, and
+the menu picker in option `5 / c` lists the same effective domains.
 
 ## Layout
 
@@ -136,8 +160,9 @@ src/main.rs   CLI parsing and command dispatch
 src/menu.rs   interactive menu actions
 src/ui.rs     KONJYN wordmark, prompts, boxes, reports
 src/ops.rs    split / merge / resep / dedupe / convert / shuffle / stats / preview
-src/config.rs email domain presets and the user config file
+src/config.rs config format, lookup order, init/add
 src/util.rs   line IO, paths, formatting, SplitMix64 RNG
+konjyn.conf   editable default domains + format docs
 tests/        integration tests for ops and the binary
 ```
 

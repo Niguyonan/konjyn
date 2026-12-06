@@ -61,6 +61,130 @@ pub fn bold(text: &str) -> String {
     paint("1", text)
 }
 
+/// Plain-ASCII rendering, for terminals or capture tools without the Unicode
+/// box-drawing/block glyphs. Enable with `KONJYN_ASCII=1`.
+pub fn ascii_mode() -> bool {
+    static ASCII: OnceLock<bool> = OnceLock::new();
+    *ASCII.get_or_init(|| match env::var("KONJYN_ASCII") {
+        Ok(value) => !value.is_empty() && value != "0",
+        Err(_) => false,
+    })
+}
+
+fn dash() -> &'static str {
+    if ascii_mode() {
+        "-"
+    } else {
+        "─"
+    }
+}
+fn bar() -> &'static str {
+    if ascii_mode() {
+        "|"
+    } else {
+        "│"
+    }
+}
+fn top_left() -> &'static str {
+    if ascii_mode() {
+        "+"
+    } else {
+        "┌"
+    }
+}
+fn top_right() -> &'static str {
+    if ascii_mode() {
+        "+"
+    } else {
+        "┐"
+    }
+}
+fn bottom_left() -> &'static str {
+    if ascii_mode() {
+        "+"
+    } else {
+        "└"
+    }
+}
+fn bottom_right() -> &'static str {
+    if ascii_mode() {
+        "+"
+    } else {
+        "┘"
+    }
+}
+fn round_top_left() -> &'static str {
+    if ascii_mode() {
+        "+"
+    } else {
+        "╭"
+    }
+}
+fn round_top_right() -> &'static str {
+    if ascii_mode() {
+        "+"
+    } else {
+        "╮"
+    }
+}
+fn round_bottom_left() -> &'static str {
+    if ascii_mode() {
+        "+"
+    } else {
+        "╰"
+    }
+}
+fn round_bottom_right() -> &'static str {
+    if ascii_mode() {
+        "+"
+    } else {
+        "╯"
+    }
+}
+fn diamond() -> &'static str {
+    if ascii_mode() {
+        ">"
+    } else {
+        "◆"
+    }
+}
+fn arrow() -> &'static str {
+    if ascii_mode() {
+        ">"
+    } else {
+        "›"
+    }
+}
+fn dot() -> &'static str {
+    if ascii_mode() {
+        "-"
+    } else {
+        "·"
+    }
+}
+fn check() -> &'static str {
+    if ascii_mode() {
+        "+"
+    } else {
+        "✔"
+    }
+}
+fn cross() -> &'static str {
+    if ascii_mode() {
+        "x"
+    } else {
+        "✗"
+    }
+}
+
+const ART_ASCII: [&str; 5] = [
+    r" _  __    ___     _   _        _   __   __   _   _",
+    r"| |/ /   / _ \   | \ | |      | |  \ \ / /  | \ | |",
+    r"| ' /   | | | |  |  \| |   _  | |   \ V /   |  \| |",
+    r"| . \   | |_| |  | . ` |  | |_| |    | |    | . ` |",
+    r"|_|\_\   \___/   |_|\_|    \___/     |_|    |_|\_|",
+];
+
 pub fn clear() {
     if io::stdout().is_terminal() {
         print!("\x1b[2J\x1b[H");
@@ -70,23 +194,45 @@ pub fn clear() {
 
 pub fn banner() {
     println!();
-    for (line, color) in ART.iter().zip(GRADIENT.iter()) {
-        println!("  {}", paint(&format!("38;5;{color}"), line));
+    if ascii_mode() {
+        for line in ART_ASCII {
+            println!("  {}", cyan(line));
+        }
+    } else {
+        for (line, color) in ART.iter().zip(GRADIENT.iter()) {
+            println!("  {}", paint(&format!("38;5;{color}"), line));
+        }
     }
     let inside = 59usize;
     let left = " combo list toolkit";
     let right = "made by njyn ";
     let pad = inside.saturating_sub(left.chars().count() + right.chars().count());
-    println!("  {}", dim(&format!("╭{}╮", "─".repeat(inside))));
+    println!(
+        "  {}",
+        dim(&format!(
+            "{}{}{}",
+            round_top_left(),
+            dash().repeat(inside),
+            round_top_right()
+        ))
+    );
     println!(
         "  {}{}{}{}{}",
-        dim("│"),
+        dim(bar()),
         dim(left),
         " ".repeat(pad),
         magenta(right),
-        dim("│")
+        dim(bar())
     );
-    println!("  {}", dim(&format!("╰{}╯", "─".repeat(inside))));
+    println!(
+        "  {}",
+        dim(&format!(
+            "{}{}{}",
+            round_bottom_left(),
+            dash().repeat(inside),
+            round_bottom_right()
+        ))
+    );
 }
 
 pub fn screen(last: Option<&Path>) {
@@ -116,12 +262,17 @@ pub fn menu() {
         .map(|(_, _, desc)| 14 + desc.chars().count())
         .max()
         .unwrap_or(0);
-    let top = format!("┌─ operations {}", "─".repeat(widest.saturating_sub(14)));
+    let top = format!(
+        "{}{} operations {}",
+        top_left(),
+        dash(),
+        dash().repeat(widest.saturating_sub(14))
+    );
     println!("  {}", magenta(&top));
     for (key, name, desc) in items {
         println!(
             "  {}  {}{}{}",
-            magenta("│"),
+            magenta(bar()),
             cyan(&format!("{key:<3}")),
             bold(&format!("{name:<9}")),
             dim(desc)
@@ -129,7 +280,11 @@ pub fn menu() {
     }
     println!(
         "  {}",
-        magenta(&format!("└{}", "─".repeat(widest.saturating_sub(1))))
+        magenta(&format!(
+            "{}{}",
+            bottom_left(),
+            dash().repeat(widest.saturating_sub(1))
+        ))
     );
     println!();
 }
@@ -138,8 +293,10 @@ fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
     }
-    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
-    out.push('…');
+    let suffix = if ascii_mode() { "..." } else { "…" };
+    let keep = max.saturating_sub(suffix.chars().count()).max(1);
+    let mut out: String = text.chars().take(keep).collect();
+    out.push_str(suffix);
     out
 }
 
@@ -180,19 +337,33 @@ pub fn report(title: &str, rows: &[(&str, String)]) {
     println!();
     println!(
         "  {}",
-        magenta(&format!("┌─ {title} {}┐", "─".repeat(dashes)))
+        magenta(&format!(
+            "{}{} {title} {}{}",
+            top_left(),
+            dash(),
+            dash().repeat(dashes),
+            top_right()
+        ))
     );
     for ((label, _), value) in rows.iter().zip(values.iter()) {
         println!(
             "  {} {}  {}{} {}",
-            magenta("│"),
+            magenta(bar()),
             bold(&pad_right(label, label_w)),
             value,
             " ".repeat(value_w - value.chars().count()),
-            magenta("│")
+            magenta(bar())
         );
     }
-    println!("  {}", magenta(&format!("└{}┘", "─".repeat(inner))));
+    println!(
+        "  {}",
+        magenta(&format!(
+            "{}{}{}",
+            bottom_left(),
+            dash().repeat(inner),
+            bottom_right()
+        ))
+    );
     println!();
 }
 
@@ -208,24 +379,24 @@ pub fn file_list(title: &str, paths: &[PathBuf]) {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
-        println!("    {} {}", dim("·"), name);
+        println!("    {} {}", dim(dot()), name);
     }
     if paths.len() > limit {
-        println!("    {} +{} more", dim("·"), paths.len() - shown);
+        println!("    {} +{} more", dim(dot()), paths.len() - shown);
     }
 }
 
 pub fn info(message: &str) {
-    println!("  {} {}", cyan("·"), message);
+    println!("  {} {}", cyan(dot()), message);
 }
 pub fn success(message: &str) {
-    println!("  {} {}", green("✔"), message);
+    println!("  {} {}", green(check()), message);
 }
 pub fn warn(message: &str) {
     println!("  {} {}", yellow("!"), message);
 }
 pub fn error(message: &str) {
-    eprintln!("  {} {}", red("✗"), message);
+    eprintln!("  {} {}", red(cross()), message);
 }
 
 pub fn show_split(outcome: &ops::SplitOutcome) {
@@ -325,15 +496,24 @@ pub fn show_domains(cfg: &config::DomainConfig) {
     println!(
         "  {} {}",
         bold("email domains"),
-        dim(&format!("({} presets + config)", cfg.domains.len()))
+        dim(&format!("({} available)", cfg.domains.len()))
     );
     for (index, domain) in cfg.domains.iter().enumerate() {
         println!("  {}  {}", dim(&format!("{:>2}", index + 1)), domain);
     }
     println!();
     match &cfg.path {
-        Some(path) => println!("  {} {}", dim("config"), path.display()),
-        None => println!("  {} not available", dim("config")),
+        Some(path) if cfg.used_file => println!("  {} {}", dim("config"), path.display()),
+        Some(path) => println!("  {} {} (unreadable)", dim("config"), path.display()),
+        None => {
+            if let Some(target) = &cfg.target {
+                println!("  {} {} (not created)", dim("config"), target.display());
+            }
+            println!(
+                "  {}",
+                dim("using built-in defaults - run `konjyn config init` to edit")
+            );
+        }
     }
     if !cfg.used_file {
         println!(
@@ -341,6 +521,41 @@ pub fn show_domains(cfg: &config::DomainConfig) {
             dim("add your own with: konjyn domains add example.com")
         );
     }
+    for warning in &cfg.warnings {
+        warn(warning);
+    }
+    println!();
+}
+
+pub fn show_config(cfg: &config::DomainConfig) {
+    let status = if cfg.used_file {
+        "loaded"
+    } else {
+        "built-in defaults"
+    };
+    let rows = vec![
+        ("status", status.to_string()),
+        ("format", format!("v{}", cfg.version)),
+        ("domains", cfg.domains.len().to_string()),
+    ];
+    report("config", &rows);
+    match &cfg.path {
+        Some(path) => println!("  {} {}", dim("active"), path.display()),
+        None => println!("  {} built-in defaults", dim("active")),
+    }
+    if let Some(target) = &cfg.target {
+        println!("  {} {}", dim("init"), target.display());
+    }
+    if !cfg.used_file {
+        println!(
+            "  {}",
+            dim("create the editable file with: konjyn config init")
+        );
+    }
+    println!(
+        "  {}",
+        dim("edit the file, restart konjyn - no rebuild needed")
+    );
     for warning in &cfg.warnings {
         warn(warning);
     }
@@ -409,7 +624,7 @@ pub fn show_preview(input: &Path, lines: &[String]) {
         println!(
             "  {} {} {}",
             dim(&format!("{:>4}", index + 1)),
-            dim("│"),
+            dim(bar()),
             clip(line, 96)
         );
     }
@@ -423,7 +638,7 @@ pub fn prompt(label: &str, default: Option<&str>) -> Res<String> {
     let hint = default
         .map(|value| format!(" {}", dim(&format!("[{value}]"))))
         .unwrap_or_default();
-    print!("  {} {}{} {} ", cyan("◆"), label, hint, cyan("›"));
+    print!("  {} {}{} {} ", cyan(diamond()), label, hint, cyan(arrow()));
     io::stdout()
         .flush()
         .map_err(|e| format!("cannot write prompt: {e}"))?;
@@ -519,7 +734,7 @@ pub fn ask_separator(label: &str, default_display: &str) -> Res<String> {
 
 pub fn pause() -> Res<()> {
     println!();
-    print!("  {} press enter to continue ", dim("·"));
+    print!("  {} press enter to continue ", dim(dot()));
     io::stdout()
         .flush()
         .map_err(|e| format!("cannot write prompt: {e}"))?;
@@ -535,7 +750,12 @@ pub fn pause() -> Res<()> {
 
 pub fn goodbye() {
     println!();
-    println!("  {} session closed {}", dim("·"), dim("— made by njyn"));
+    let credit = if ascii_mode() {
+        "-- made by njyn"
+    } else {
+        "— made by njyn"
+    };
+    println!("  {} session closed {}", dim(dot()), dim(credit));
     println!();
 }
 
@@ -555,16 +775,33 @@ pub fn help() {
     println!("    konjyn shuffle <file> [--seed N] [-o FILE]");
     println!("    konjyn stats <file> [--sep C]");
     println!("    konjyn preview <file> [-n N]");
-    println!("    konjyn domains                      list email domain presets");
-    println!("    konjyn domains add <domain>         save a custom domain");
+    println!("    konjyn domains                      list the email domains in use");
+    println!("    konjyn domains add <domain>         append to the config file");
+    println!("    konjyn config                       show config status and paths");
+    println!("    konjyn config init [--force]        create the editable config");
     println!();
     println!("  {}", bold("NOTES"));
-    println!("    · separators accept \\t (tab) and \\s (space); `--to \"\"` removes one");
-    println!("    · outputs land in combo_out/ next to the input and never overwrite");
-    println!("    · convert rewrites the first field only; other lines pass through");
-    println!("    · `--domain gmail` expands a preset; `konjyn domains` lists them");
-    println!("    · extra domains: konjyn domains add site.com, or edit the config");
-    println!("    · menu keys also work: s m r d c h i p q");
+    println!(
+        "    {} separators accept \\t (tab) and \\s (space); `--to \"\"` removes one",
+        dot()
+    );
+    println!(
+        "    {} outputs land in combo_out/ next to the input and never overwrite",
+        dot()
+    );
+    println!(
+        "    {} convert rewrites the first field only; other lines pass through",
+        dot()
+    );
+    println!(
+        "    {} `--domain gmail` expands a preset; `konjyn domains` lists them",
+        dot()
+    );
+    println!(
+        "    {} presets live in konjyn.conf - edit it, no recompile needed",
+        dot()
+    );
+    println!("    {} menu keys also work: s m r d c h i p q", dot());
     println!();
     println!();
 }

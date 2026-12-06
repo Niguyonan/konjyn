@@ -189,8 +189,8 @@ fn cli_converts_users_and_emails() {
 #[test]
 fn cli_domains_lists_and_adds_custom_entries() {
     let dir = scratch("domains");
-    let cfg = dir.join("domains.txt");
-    fs::write(&cfg, "# mine\nexample.test\n").unwrap();
+    let cfg = dir.join("config.conf");
+    fs::write(&cfg, "# mine\n[domains]\ngmail.com\nexample.test\n").unwrap();
 
     let listed = Command::new(bin())
         .arg("domains")
@@ -212,6 +212,79 @@ fn cli_domains_lists_and_adds_custom_entries() {
     let body = fs::read_to_string(&cfg).unwrap();
     assert!(body.contains("corp.example"));
 
+    let relisted = Command::new(bin())
+        .arg("domains")
+        .env("KONJYN_CONFIG", &cfg)
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&relisted.stdout).contains("corp.example"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_config_init_and_status() {
+    let dir = scratch("config-init");
+    let cfg = dir.join("nested").join("config.conf");
+
+    let missing = Command::new(bin())
+        .arg("domains")
+        .env("KONJYN_CONFIG", &cfg)
+        .output()
+        .unwrap();
+    assert!(missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stdout).contains("using built-in defaults"));
+
+    let init = Command::new(bin())
+        .args(["config", "init"])
+        .env("KONJYN_CONFIG", &cfg)
+        .output()
+        .unwrap();
+    assert!(
+        init.status.success(),
+        "{}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+    let body = fs::read_to_string(&cfg).unwrap();
+    assert!(body.contains("konjyn-version = 1"));
+    assert!(body.contains("[domains]"));
+    assert!(body.contains("gmail.com"));
+
+    let again = Command::new(bin())
+        .args(["config", "init"])
+        .env("KONJYN_CONFIG", &cfg)
+        .output()
+        .unwrap();
+    assert!(!again.status.success());
+
+    let forced = Command::new(bin())
+        .args(["config", "init", "--force"])
+        .env("KONJYN_CONFIG", &cfg)
+        .output()
+        .unwrap();
+    assert!(forced.status.success());
+
+    let shown = Command::new(bin())
+        .arg("config")
+        .env("KONJYN_CONFIG", &cfg)
+        .output()
+        .unwrap();
+    assert!(shown.status.success());
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains("loaded"));
+    assert!(text.contains(cfg.to_str().unwrap()));
+
+    let path = Command::new(bin())
+        .args(["config", "path"])
+        .env("KONJYN_CONFIG", &cfg)
+        .output()
+        .unwrap();
+    assert!(path.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&path.stdout).trim(),
+        cfg.to_str().unwrap()
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -220,8 +293,8 @@ fn menu_convert_uses_domain_picker() {
     let dir = scratch("menu-convert");
     let input = dir.join("list.txt");
     fs::write(&input, "alice:pw\n").unwrap();
-    let cfg = dir.join("domains.txt");
-    fs::write(&cfg, "# defaults only\n").unwrap();
+    let cfg = dir.join("config.conf");
+    fs::write(&cfg, "[domains]\ngmail.com\nhotmail.com\n").unwrap();
 
     let output = Command::new(bin())
         .arg("menu")
@@ -257,4 +330,18 @@ fn menu_convert_uses_domain_picker() {
     );
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ascii_mode_uses_plain_glyphs() {
+    let out = Command::new(bin())
+        .arg("--help")
+        .env("KONJYN_ASCII", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("+---"));
+    assert!(text.contains("made by njyn"));
+    assert!(!text.contains('█'));
 }

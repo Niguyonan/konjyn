@@ -248,6 +248,14 @@ fn ask_domain(cfg: &config::DomainConfig) -> Res<String> {
     println!("    {}  custom domain", ui::cyan(" c"));
     if let Some(path) = &cfg.path {
         println!("  {}", ui::dim(&format!("config {}", path.display())));
+    } else if let Some(target) = &cfg.target {
+        println!(
+            "  {}",
+            ui::dim(&format!(
+                "using built-in defaults ({} not created)",
+                target.display()
+            ))
+        );
     }
 
     loop {

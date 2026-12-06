@@ -39,6 +39,7 @@ fn run(args: &[String]) -> Res<()> {
         Some("stats") => cmd_stats(&args[1..]),
         Some("preview") => cmd_preview(&args[1..]),
         Some("domains") => cmd_domains(&args[1..]),
+        Some("config") => cmd_config(&args[1..]),
         Some(other) => Err(format!("unknown command `{other}` (try `konjyn --help`)")),
     }
 }
@@ -290,6 +291,35 @@ fn cmd_stats(args: &[String]) -> Res<()> {
     let stats = ops::stats(&input, separator.as_deref())?;
     ui::show_stats(&stats);
     Ok(())
+}
+
+fn cmd_config(args: &[String]) -> Res<()> {
+    let parsed = parse(args, &[], &["force", "h", "help"])?;
+    if parsed.flag(&["h", "help"]) {
+        ui::help();
+        return Ok(());
+    }
+    match parsed.positional.first().map(|arg| arg.as_str()) {
+        None => {
+            let cfg = config::load();
+            ui::show_config(&cfg);
+            Ok(())
+        }
+        Some("init") => {
+            let path = config::init(parsed.flag(&["force"]))?;
+            ui::success(&format!("wrote the config to {}", path.display()));
+            Ok(())
+        }
+        Some("path") => {
+            let path =
+                config::target_path().ok_or_else(|| "cannot locate a config path".to_string())?;
+            println!("{}", path.display());
+            Ok(())
+        }
+        Some(other) => Err(format!(
+            "unknown config subcommand `{other}` (try `konjyn config`)"
+        )),
+    }
 }
 
 fn cmd_domains(args: &[String]) -> Res<()> {

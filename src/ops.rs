@@ -382,7 +382,10 @@ pub fn normalize_domain(raw: &str) -> Res<String> {
     if domain.is_empty() {
         return Err("the email domain cannot be empty".to_string());
     }
-    if domain.contains('@') || domain.contains(':') || domain.chars().any(char::is_whitespace) {
+    if !domain
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
         return Err(format!(
             "`{domain}` does not look like a domain (try example.com)"
         ));

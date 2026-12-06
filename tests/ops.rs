@@ -384,6 +384,8 @@ fn convert_validates_domains() {
     .is_err());
     assert!(ops::normalize_domain("a@b").is_err());
     assert!(ops::normalize_domain("bad domain").is_err());
+    assert!(ops::normalize_domain("a=b").is_err());
+    assert!(ops::normalize_domain("bad/domain").is_err());
     assert_eq!(
         ops::normalize_domain("@Example.COM").unwrap(),
         "Example.COM"
