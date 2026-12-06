@@ -15,10 +15,6 @@ A small, dependency-free Rust CLI for reshaping line-based lists. It ships
 with a menu-driven terminal UI (and the ASCII wordmark above), plus scriptable
 subcommands for when you would rather stay in the shell.
 
-<img src="screenshots/menu.png" width="760" alt="KONJYN interactive menu">
-
-*The menu — run `konjyn` with no arguments. The screenshot uses `KONJYN_ASCII=1`.*
-
 ## What it does
 
 | Operation | What it means |
@@ -37,6 +33,16 @@ dumps, CSVs, wordlists and plain text lists. Outputs default to a `combo_out/`
 folder next to the input and never overwrite an existing file: collisions get
 a `-1`, `-2`, … suffix. Outputs keep the input's line endings (LF or CRLF) and
 every written line is newline-terminated.
+
+## Screenshots
+
+<img src="screenshots/menu.png" width="760" alt="KONJYN interactive menu">
+
+*The menu — run `konjyn` with no arguments.*
+
+<img src="screenshots/split.png" width="640" alt="KONJYN split report">
+
+*`split` on the demo list — six lines into two balanced three-line parts.*
 
 ## Build
 

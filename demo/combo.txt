@@ -1,0 +1,6 @@
+ada@example.com:correct-horse
+grace@example.org:battery-staple
+linus@example.net:hunter2-demo
+turing@example.com:enigma-demo
+ada@example.com:correct-horse
+hopper@example.net:compiler-queen

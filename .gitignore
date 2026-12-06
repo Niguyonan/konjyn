@@ -3,3 +3,5 @@
 combo_out/
 *.log
 .DS_Store
+demo/parts/
+demo/combo_out/
