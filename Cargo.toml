@@ -1,6 +1,6 @@
 [package]
 name = "konjyn"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 description = "KONJYN - a terminal toolkit for line-based combo lists"
 license = "MIT"

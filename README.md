@@ -61,8 +61,8 @@ binary, `konjyn.conf`, `README.md` and `LICENSE`.
 | Linux (arm64) | `aarch64-unknown-linux-gnu` |
 
 ```sh
-tar -xzf konjyn-0.4.0-aarch64-apple-darwin.tar.gz
-cd konjyn-0.4.0-aarch64-apple-darwin
+tar -xzf konjyn-0.4.1-aarch64-apple-darwin.tar.gz
+cd konjyn-0.4.1-aarch64-apple-darwin
 ./konjyn
 ```
 
@@ -89,7 +89,7 @@ cargo test
 To cut a local archive for the host, or for any target you have installed:
 
 ```sh
-scripts/package.sh                        # dist/konjyn-0.4.0-<host>.tar.gz
+scripts/package.sh                        # dist/konjyn-0.4.1-<host>.tar.gz
 scripts/package.sh x86_64-apple-darwin    # pick the triple
 ```
 
@@ -113,6 +113,28 @@ Run `konjyn` with no arguments (or `konjyn menu`) and pick a number or key:
 ```
 
 The menu remembers the last list you touched as the default for the next action.
+
+## Input lookup
+
+A file name is resolved in this order:
+
+1. the path exactly as typed — absolute, or relative to the directory you
+   started `konjyn` in;
+2. `combo/` next to the `konjyn` binary;
+3. `combo/` in the current directory.
+
+Unpack the release into a folder, create `combo/` beside the binary, drop your
+lists in, and you only need the file name:
+
+```sh
+cd ~/konjyn
+./konjyn stats list.txt          # -> ~/konjyn/combo/list.txt
+./konjyn preview list.txt -n 5
+```
+
+The menu prints the detected `combo` folder under the banner and accepts bare
+names at the `input list` prompt too. Nothing changes when the path you type
+already exists: that file always wins.
 
 ## Commands
 

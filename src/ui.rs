@@ -239,6 +239,14 @@ pub fn screen(last: Option<&Path>) {
     clear();
     banner();
     println!();
+    if let Some(root) = util::input_roots().first() {
+        println!(
+            "  {} {} {}",
+            dim("combo"),
+            root.display(),
+            dim("(type a file name)")
+        );
+    }
     if let Some(path) = last {
         println!("  {} {}", dim("list"), path.display());
     }
@@ -684,14 +692,18 @@ pub fn ask_input_file(label: &str, default: Option<&Path>) -> Res<PathBuf> {
     let fallback = default.map(|path| path.display().to_string());
     loop {
         let raw = ask(label, fallback.as_deref())?;
-        let path = PathBuf::from(raw.trim());
+        let path = util::resolve_input(Path::new(raw.trim()));
         if path.is_file() {
             return Ok(path);
         }
+        let hint = match util::input_roots().first() {
+            Some(root) => format!(" (combo: {})", root.display()),
+            None => String::new(),
+        };
         if path.exists() {
-            error(&format!("not a file: {}", path.display()));
+            error(&format!("not a file: {}{hint}", path.display()));
         } else {
-            error(&format!("no such file: {}", path.display()));
+            error(&format!("no such file: {}{hint}", path.display()));
         }
     }
 }
@@ -787,6 +799,10 @@ pub fn help() {
     );
     println!(
         "    {} outputs land in combo_out/ next to the input and never overwrite",
+        dot()
+    );
+    println!(
+        "    {} a bare file name is also looked up in combo/ beside the binary",
         dot()
     );
     println!(

@@ -345,3 +345,76 @@ fn ascii_mode_uses_plain_glyphs() {
     assert!(text.contains("made by njyn"));
     assert!(!text.contains('█'));
 }
+
+fn exe_name() -> &'static str {
+    if cfg!(windows) {
+        "konjyn.exe"
+    } else {
+        "konjyn"
+    }
+}
+
+#[test]
+fn bare_name_finds_combo_next_to_the_binary() {
+    let dir = scratch("combo-exe");
+    let install = dir.join("install");
+    fs::create_dir_all(install.join("combo")).unwrap();
+    let exe = install.join(exe_name());
+    fs::copy(bin(), &exe).unwrap();
+    fs::write(
+        install.join("combo").join("list.txt"),
+        "ada@example.com:pw\n",
+    )
+    .unwrap();
+
+    let elsewhere = dir.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let output = Command::new(&exe)
+        .args(["preview", "list.txt"])
+        .current_dir(&elsewhere)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("ada@example.com:pw"));
+}
+
+#[test]
+fn bare_name_finds_combo_in_the_current_directory() {
+    let dir = scratch("combo-cwd");
+    fs::create_dir_all(dir.join("combo")).unwrap();
+    fs::write(dir.join("combo").join("list.txt"), "a:b\nc:d\n").unwrap();
+
+    let output = Command::new(bin())
+        .args(["preview", "list.txt"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("a:b"));
+}
+
+#[test]
+fn a_real_path_wins_over_combo() {
+    let dir = scratch("combo-wins");
+    fs::create_dir_all(dir.join("combo")).unwrap();
+    fs::write(dir.join("combo").join("list.txt"), "combo:line\n").unwrap();
+    fs::write(dir.join("list.txt"), "local:line\n").unwrap();
+
+    let output = Command::new(bin())
+        .args(["preview", "list.txt"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("local:line"), "{text}");
+    assert!(!text.contains("combo:line"), "{text}");
+}

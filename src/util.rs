@@ -339,13 +339,58 @@ pub fn split_quoted(input: &str) -> Vec<String> {
 }
 
 /// Expand folders (all `.txt` files, sorted) and files into a flat input list.
+/// Folder next to the binary that lists can be dropped into.
+pub const COMBO_DIR: &str = "combo";
+
+fn exe_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    exe.parent().map(Path::to_path_buf)
+}
+
+/// Folders searched for a bare input name, most specific first: `combo/` beside
+/// the executable, `combo/` beside the real target of a symlinked executable,
+/// then `combo/` in the current directory.
+pub fn input_roots() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = exe_dir() {
+        roots.push(dir.join(COMBO_DIR));
+        if let Ok(real) = dir.canonicalize() {
+            roots.push(real.join(COMBO_DIR));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd.join(COMBO_DIR));
+    }
+    roots.retain(|path| path.is_dir());
+    roots.dedup();
+    roots
+}
+
+/// Resolve a user supplied input path.
+///
+/// A path that already exists (absolute, or relative to the current directory)
+/// wins untouched. A bare name is then looked up in [`input_roots`], so with a
+/// `combo/` folder next to the binary `list.txt` means `combo/list.txt`.
+pub fn resolve_input(path: &Path) -> PathBuf {
+    if path.is_absolute() || path.exists() {
+        return path.to_path_buf();
+    }
+    for root in input_roots() {
+        let candidate = root.join(path);
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    path.to_path_buf()
+}
+
 pub fn expand_inputs(raw: &[String]) -> Res<Vec<PathBuf>> {
     if raw.is_empty() {
         return Err("no input files".to_string());
     }
     let mut out = Vec::new();
     for item in raw {
-        let path = PathBuf::from(item);
+        let path = resolve_input(Path::new(item));
         let meta = fs::metadata(&path).map_err(|e| format!("cannot open {item}: {e}"))?;
         if meta.is_dir() {
             let mut files: Vec<PathBuf> = fs::read_dir(&path)

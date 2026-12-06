@@ -113,7 +113,7 @@ fn input_arg(parsed: &Parsed) -> Res<PathBuf> {
     parsed
         .positional
         .first()
-        .map(PathBuf::from)
+        .map(|raw| util::resolve_input(Path::new(raw)))
         .ok_or_else(|| "missing input file".to_string())
 }
 
