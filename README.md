@@ -40,7 +40,7 @@ every written line is newline-terminated.
 
 *The menu — run `konjyn` with no arguments.*
 
-<img src="screenshots/split.png" width="640" alt="KONJYN split report">
+<img src="screenshots/split.png" width="760" alt="KONJYN split report">
 
 *`split` on the demo list — six lines into two balanced three-line parts.*
 
