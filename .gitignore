@@ -1,4 +1,5 @@
 /target/
+/dist/
 /combo/
 combo_out/
 *.log

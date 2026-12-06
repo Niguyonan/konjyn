@@ -44,6 +44,33 @@ every written line is newline-terminated.
 
 *`split` on the demo list — six lines into two balanced three-line parts.*
 
+## Download
+
+Prebuilt binaries live on the
+[releases page](https://github.com/Niguyonan/konjyn/releases/latest). Archives are
+named `konjyn-<version>-<target>.tar.gz` (`.zip` on Windows) and contain the
+binary, `konjyn.conf`, `README.md` and `LICENSE`.
+
+| Platform | Target triple |
+| --- | --- |
+| macOS 11+ (Apple silicon) | `aarch64-apple-darwin` |
+| macOS 10.15+ (Intel) | `x86_64-apple-darwin` |
+| Windows 10+ (64-bit) | `x86_64-pc-windows-msvc` |
+| Linux (64-bit, glibc) | `x86_64-unknown-linux-gnu` |
+| Linux (64-bit, static) | `x86_64-unknown-linux-musl` |
+| Linux (arm64) | `aarch64-unknown-linux-gnu` |
+
+```sh
+tar -xzf konjyn-0.4.0-aarch64-apple-darwin.tar.gz
+cd konjyn-0.4.0-aarch64-apple-darwin
+./konjyn
+```
+
+Each asset has a `.sha256` next to it and the release carries a combined
+`SHA256SUMS` (`sha256sum -c SHA256SUMS`, or `shasum -a 256 -c`). The macOS
+builds are not notarized: if Gatekeeper objects, run
+`xattr -d com.apple.quarantine ./konjyn` once.
+
 ## Build
 
 ```sh
@@ -58,6 +85,16 @@ plain-ASCII banner and borders. Tests:
 ```sh
 cargo test
 ```
+
+To cut a local archive for the host, or for any target you have installed:
+
+```sh
+scripts/package.sh                        # dist/konjyn-0.4.0-<host>.tar.gz
+scripts/package.sh x86_64-apple-darwin    # pick the triple
+```
+
+Pushing a `v*` tag builds every target in the table above on GitHub Actions and
+publishes them as a release.
 
 ## Menu
 
@@ -170,6 +207,8 @@ src/config.rs config format, lookup order, init/add
 src/util.rs   line IO, paths, formatting, SplitMix64 RNG
 konjyn.conf   editable default domains + format docs
 tests/        integration tests for ops and the binary
+scripts/      package.sh, local release archives
+.github/      ci (fmt, clippy, tests) and release (tag -> binaries)
 ```
 
 ## Test data
